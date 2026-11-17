@@ -172,34 +172,34 @@ Arguments:
   -- <cmd...>   run a command and tie its lifetime to the tunnel
 
 Flags:
-  -name string
+  --name string
         node name (required, lowercase [a-z0-9-], <=40 chars)
-  -control string
+  --control string
         headscale control server URL (default "https://headscale.343max.de")
-  -authkey string
+  --authkey string
         preauth key (literal)
-  -authkey-file string
+  --authkey-file string
         read the preauth key from a file
-  -authkey-command string
+  --authkey-command string
         produce the preauth key via sh -c (the secret never appears in argv)
-  -state-dir string
+  --state-dir string
         state directory holding the cert cache (default $XDG_STATE_HOME/tailgate)
-  -allow value
+  --allow value
         allow a login or tag:... (repeatable; adds to the owner)
-  -public
+  --public
         allow every caller the tailnet ACL already admits
-  -tag value
+  --tag value
         advertise an ACL tag (repeatable; key must carry it; a tagged
         node needs --allow or --public to be reachable)
-  -http-redirect
+  --http-redirect
         also listen on :80 and 301 to https (default true)
-  -health-addr string
+  --health-addr string
         loopback health listen address (default "127.0.0.1:8099")
-  -upstream-insecure
+  --upstream-insecure
         skip TLS verification for an https:// upstream
-  -q, -quiet
+  -q, --quiet
         print only the final URL
-  -v, -verbose
+  -v, --verbose
         enable verbose tsnet logs
 
 Every flag has a TAILGATE_* environment equivalent (e.g. TAILGATE_NAME,
@@ -207,8 +207,12 @@ TAILGATE_CONTROL, TAILGATE_AUTHKEY, TAILGATE_AUTHKEY_FILE,
 TAILGATE_AUTHKEY_COMMAND, TAILGATE_STATE_DIR, TAILGATE_ALLOW, TAILGATE_PUBLIC,
 TAILGATE_TAG, TAILGATE_HTTP_REDIRECT, TAILGATE_HEALTH_ADDR,
 TAILGATE_UPSTREAM_INSECURE, TAILGATE_QUIET, TAILGATE_VERBOSE).
+Flags accept one or two leading dashes: --name and -name are the same.
 TS_AUTHKEY is also accepted as a fallback for TAILGATE_AUTHKEY.
 Precedence: flags > env > config file ($XDG_CONFIG_HOME/tailgate/config).
+The built-in control default is https://headscale.343max.de (this tailnet's
+own headscale); --control, TAILGATE_CONTROL, or control= in the config file
+points tailgate at a different instance.
 
 Examples:
   tailgate --name ta-core 8080
