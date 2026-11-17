@@ -170,3 +170,27 @@ Once the cert is cached this takes a few seconds (the two node registrations dom
 - HTTP(S) upstreams only — no raw TCP.
 - The node is ephemeral per run: identity, state and any non-cert data are thrown away on exit.
 - Tailnet-only reachability: no Funnel and no public-internet exposure.
+
+## Migrating from ts-serve
+
+`tailgate` supersedes the old `ts-serve` script: it needs no Docker, no
+`/dev/net/tun` and no `host.docker.internal` hop, and runs natively on macOS. The
+node is always ephemeral (the Let's Encrypt cert persists in `--state-dir`, not
+the node identity), and the identity gate plus `doctor`/`selfcheck` replace
+ts-serve's container bookkeeping.
+
+| ts-serve | tailgate |
+| --- | --- |
+| `ts-serve NAME PORT` | `tailgate --name NAME PORT` |
+| `ts-serve NAME PORT -- CMD` | `tailgate --name NAME PORT -- CMD` |
+| `ts-serve -d NAME PORT` | run it under launchd/systemd or a terminal multiplexer (no `--detach`) |
+| `ts-serve -e NAME PORT` | always ephemeral now; the cert cache in `--state-dir` is what persists |
+| `ts-serve -u host:port` | pass it as the upstream argument (`host:port`, `http://host:port`) |
+| `ts-serve list/status/url` | `tailgate doctor --name NAME` |
+| `ts-serve stop/down` | `Ctrl+C`; a hard kill is reaped by headscale's GC |
+| key from Strongbox | `tailgate --authkey-command '<one-liner>'` (never put the key in argv) |
+| `TS_AUTHKEY` / `HEADSCALE_URL` | `TAILGATE_AUTHKEY` / `TAILGATE_CONTROL` |
+
+The one thing ts-serve did that tailgate does not: it could expose a port
+already bound on the Docker host from inside a container. `tailgate` publishes
+local HTTP(S) upstreams only.
