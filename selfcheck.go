@@ -46,14 +46,14 @@ func runSelfcheck(cfg *Config) int {
 	}
 
 	// 1. Server node, exactly as serve.
-	n, err := startNode(ctx, cfg, cfg.Verbose, true, &clean)
+	n, err := startNode(ctx, cfg, cfg.Verbose, &clean)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tailgate: %v\n", err)
 		return 1
 	}
 	domain := strings.TrimSuffix(n.st.Self.DNSName, ".")
 	if !strings.HasPrefix(domain, cfg.Name+".") {
-		fmt.Fprintf(os.Stderr, "tailgate: name mismatch: asked for %q, got %q — a stale node is likely holding the name (headscale renames collisions to <name>-1). Find it with:\n  headscale nodes list\nand remove it with:\n  headscale nodes delete -i <id>\n", cfg.Name, domain)
+		fmt.Fprintf(os.Stderr, "tailgate: name mismatch: asked for %q, got %q — a stale node is likely holding the name (headscale renames collisions to <name>-1). Find it with:\n  headscale nodes list\nand remove it with:\n  headscale nodes delete -i <id>\n%s\n", cfg.Name, domain, ephemeralKeyHint)
 		return 1
 	}
 	if len(n.st.CertDomains) == 0 || !slices.Contains(n.st.CertDomains, domain) {
@@ -95,7 +95,7 @@ func runSelfcheck(cfg *Config) int {
 	clientCfg.Tags = nil
 	clientCfg.Allow = nil
 	clientCfg.Public = false
-	cn, err := startNode(ctx, &clientCfg, cfg.Verbose, true, &clean)
+	cn, err := startNode(ctx, &clientCfg, cfg.Verbose, &clean)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tailgate: client node: %v\n", err)
 		return 1

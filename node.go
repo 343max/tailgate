@@ -25,14 +25,17 @@ type node struct {
 // startNode creates and brings up the ephemeral tsnet node. The server is
 // registered for cleanup before Up so a failure on any later path still logs
 // the node out (letting headscale reap it).
-func startNode(ctx context.Context, cfg *Config, verbose, quiet bool, clean *cleanupList) (*node, error) {
+func startNode(ctx context.Context, cfg *Config, verbose bool, clean *cleanupList) (*node, error) {
 	logf := logger.Logf(func(string, ...any) {})
 	if verbose {
 		logf = log.Printf
 	}
-	userLogf := logger.Logf(log.Printf)
-	if quiet {
-		userLogf = func(string, ...any) {}
+	// tsnet's user-facing log (the "tsnet starting with hostname …" and
+	// "LocalBackend state is …" lines) is noise for a non-interactive tool:
+	// interactive login is not a supported path. Keep it silent unless -v.
+	userLogf := logger.Logf(func(string, ...any) {})
+	if verbose {
+		userLogf = log.Printf
 	}
 
 	srv := &tsnet.Server{
@@ -67,6 +70,17 @@ func startNode(ctx context.Context, cfg *Config, verbose, quiet bool, clean *cle
 	}
 	return &node{srv: srv, st: st, lc: lc}, nil
 }
+
+// ephemeralKeyHint is appended to name-collision errors: a node that stays
+// registered after a clean exit is the signature of a non-ephemeral preauth
+// key. tailgate keeps no node identity (in-memory store), so the key must be
+// ephemeral.
+const ephemeralKeyHint = `  If this happens on the *second* run of a name that the first run released cleanly,
+  your preauth key is probably not ephemeral — nodes then stay registered and keep
+  the name. Check with:
+    headscale preauthkeys list    # Ephemeral must be true
+  and mint one with:
+    headscale preauthkeys create --user <you> --ephemeral --reusable --expiration 1y`
 
 // annotateUpError surfaces the tag-mismatch failure verbatim plus the hint for
 // minting a correctly-tagged key.

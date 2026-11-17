@@ -29,10 +29,13 @@ dns:
 
 `certificates.zone` is the zone headscale writes the ACME DNS-01 challenge record into. It is the *public* zone (e.g. `43v.de`) that contains your MagicDNS base (`ts.43v.de`), which is not necessarily equal to `base_domain`.
 
-You also need an **ephemeral, reusable** preauth key — the node identity is throwaway, and reusing one key avoids minting a fresh key per run:
+The preauth key **must be ephemeral**. tailgate keeps no node identity (an
+in-memory store), so a non-ephemeral key leaves a node behind on every run and
+the second run of the same name then gets `<name>-1` and fails. Check
+`headscale preauthkeys list` — the `Ephemeral` column must read `true`:
 
 ```sh
-headscale preauthkeys create --user you --ephemeral --reusable --expiration 100y
+headscale preauthkeys create --user you --ephemeral --reusable --expiration 1y
 # add --tags tag:apps if you plan to run tagged nodes
 ```
 
@@ -57,7 +60,9 @@ Build it from this repo with `go build ./...` (or `go install .`).
 ## Storing the preauth key
 
 The node is ephemeral (there is no persisted identity), so the key is read on
-every run. Pick a source that fits how you start `tailgate`:
+every run. Whatever source you pick, the entry must hold an **ephemeral** key —
+it is a standing credential that mints disposable nodes. Pick a source that
+fits how you start `tailgate`:
 
 1. **`--authkey-command` with Strongbox** (what this machine uses):
    ```sh
@@ -167,7 +172,7 @@ The image is distroless (`gcr.io/distroless/static-debian12:nonroot`), runs as t
 
 ### `tailgate doctor [--name N]`
 
-A preflight that checks, in order: the control server, the auth key, the state dir and cert cache, the health addr, and (with `--name`) a real one-shot ephemeral registration plus ACL sanity. It exits 0 unless something failed (warnings are fine).
+A preflight that checks, in order: the control server, the auth key, the state dir and cert cache, the health addr, and (with `--name`) a real one-shot ephemeral registration, ACL sanity, and a reaping check (the node must disappear on logout). It exits 0 unless something failed (warnings are fine).
 
 ```
 $ tailgate doctor --name ta-core
@@ -181,11 +186,12 @@ ok   ip            tailnet IPs: 100.64.0.41, fd7a:115c:a1e0::29
 ok   tags          none (untagged)
 ok   cert domains  ta-core.ts.43v.de
 ok   acl           reachability from other devices depends on your tailnet ACL
+ok   reaping       ephemeral node ta-core disappears on logout
 
 summary: ok
 ```
 
-The registration step never prints the key and never fetches a certificate (that would spend a Let's Encrypt slot); `CertDomains` being non-empty is enough.
+The registration step never prints the key and never fetches a certificate (that would spend a Let's Encrypt slot); `CertDomains` being non-empty is enough. The reaping step closes the node and re-registers the same name to prove the control plane released it — a `FAIL reaping` (the name came back as `<name>-1`) means the preauth key is not ephemeral.
 
 ### `tailgate selfcheck --name N`
 
@@ -211,7 +217,7 @@ Once the cert is cached this takes a few seconds (the two node registrations dom
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Node comes up as `<name>-1` | A stale node (often from a hard kill) still holds the name; headscale renames collisions | `headscale nodes list`, then `headscale nodes delete -i <id>`; prefer a clean `tailgate` shutdown so logout reaps the node |
+| Node comes up as `<name>-1` | A stale node still holds the name — an unclean kill, or a non-ephemeral preauth key (nodes then stay registered after exit) | `headscale preauthkeys list` → `Ephemeral` must be `true`; `headscale nodes list`, then `headscale nodes delete -i <id>` |
 | Registration fails: tags "invalid or not permitted" | The preauth key doesn't carry the requested tags | Recreate the key with `headscale preauthkeys create --tags tag:apps ...` |
 | `403` from the gate | Caller isn't the owner (or a tagged node has no `--allow`/`--public`) | Add `--allow <login>` / `--allow tag:...` / `--public` |
 | First run: `acme: order ... status: invalid`, then success | Known first-issuance flake (tls-alpn-01 probe); `tailgate` retries once | Nothing — it self-heals |

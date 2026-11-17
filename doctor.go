@@ -248,14 +248,15 @@ func (r *doctorReporter) checkNode(ctx context.Context, cfg *Config) {
 	var clean cleanupList
 	defer clean.run()
 
-	n, err := startNode(ctx, cfg, cfg.Verbose, true, &clean)
+	n, err := startNode(ctx, cfg, cfg.Verbose, &clean)
 	if err != nil {
 		r.line("FAIL", "registration", err.Error())
 		return
 	}
 
 	domain := strings.TrimSuffix(n.st.Self.DNSName, ".")
-	if !strings.HasPrefix(domain, cfg.Name+".") {
+	nameOK := strings.HasPrefix(domain, cfg.Name+".")
+	if !nameOK {
 		r.line("FAIL", "name", fmt.Sprintf("asked for %q, got %q — a stale node is holding the name (headscale renames collisions to <name>-1). Find it with:\n  headscale nodes list\nand remove it with:\n  headscale nodes delete -i <id>", cfg.Name, domain))
 	} else {
 		r.line("ok", "name", fmt.Sprintf("registered as %s", domain))
@@ -291,5 +292,49 @@ func (r *doctorReporter) checkNode(ctx context.Context, cfg *Config) {
 	r.line("ok", "acl", "reachability from other devices depends on your tailnet ACL")
 	if len(tags) > 0 && !cfg.Public && len(cfg.Allow) == 0 {
 		r.line("warn", "acl", fmt.Sprintf("node is tagged (%s); the default gate admits nobody — pass --allow <login> or --public", strings.Join(tags, ",")))
+	}
+
+	// 7. Reaping: the node must actually disappear on logout. A non-ephemeral
+	// preauth key leaves it registered, so the next registration gets <name>-1.
+	if nameOK {
+		r.checkReaping(ctx, cfg, n)
+	}
+}
+
+// checkReaping verifies the ephemeral node disappears on logout: it closes the
+// just-registered node, then re-registers the same name and checks the control
+// plane returns the plain name again rather than <name>-1. A <name>-1 means the
+// previous node is still holding the name — the signature of a non-ephemeral
+// preauth key.
+func (r *doctorReporter) checkReaping(ctx context.Context, cfg *Config, n *node) {
+	// Close the first node explicitly (it is also in the outer cleanup list;
+	// Close is idempotent) so headscale reaps it before we re-register.
+	n.srv.Close()
+
+	// Let the logout propagate so an ephemeral reap doesn't race the first
+	// re-registration.
+	time.Sleep(500 * time.Millisecond)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var clean cleanupList
+		n2, err := startNode(ctx, cfg, cfg.Verbose, &clean)
+		if err != nil {
+			clean.run()
+			if time.Now().After(deadline) {
+				r.line("warn", "reaping", fmt.Sprintf("could not re-register %q to confirm reaping: %v", cfg.Name, err))
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
+			continue
+		}
+		d2 := strings.TrimSuffix(n2.st.Self.DNSName, ".")
+		clean.run()
+		if strings.HasPrefix(d2, cfg.Name+".") {
+			r.line("ok", "reaping", fmt.Sprintf("ephemeral node %s disappears on logout", cfg.Name))
+			return
+		}
+		r.line("FAIL", "reaping", fmt.Sprintf("node %q is still holding its name after logout (re-registered as %q).\n%s\n  then delete the stale node:\n    headscale nodes list\n    headscale nodes delete -i <id>", cfg.Name, d2, ephemeralKeyHint))
+		return
 	}
 }
