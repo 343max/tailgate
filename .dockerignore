@@ -1,0 +1,28 @@
+# Version-control and worktree metadata
+.git
+.gitignore
+
+# Prototype code (separate main package; not part of the shipped binary)
+spike/
+
+# Built binaries
+tailgate
+spike
+*.exe
+*.test
+
+# Build/compose artifacts (read by the tools, not needed in the context)
+Dockerfile
+.dockerignore
+docker-compose.example.yaml
+
+# Secrets and local env — never upload into the build context: the compose
+# example's secrets.ts_authkey.file is ./ts_authkey, and `COPY . .` would
+# otherwise put the key into the context and build cache.
+ts_authkey
+*.key
+.env
+.env.*
+
+# OS junk
+.DS_Store

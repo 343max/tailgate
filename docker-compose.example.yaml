@@ -1,0 +1,86 @@
+# Example stack: publish a bridge-network app into a headscale tailnet over
+# HTTPS without publishing a single port, capability or device.
+#
+#   app (bridge network, no ports:/expose:)  --http://app:3000-->  tailgate
+#                                                                   |
+#     userspace WireGuard (UDP) + control plane (TCP 443)           |
+#                                                                   v
+#                                            https://<name>.<tailnet>/ on the tailnet
+#
+# The ONE thing you must understand before you touch this file:
+#   * The cert cache is the only state that matters. Mount it as a named
+#     volume (tailgate-certs, below) so a recreate reuses the cached Let's
+#     Encrypt cert instead of burning a new ACME issuance (Let's Encrypt
+#     allows 5 duplicate certs/week per name). Node identity is throwaway
+#     (ephemeral preauth key) and must NOT be persisted.
+#   * If you set TAILGATE_TAG, the node belongs to the synthetic
+#     "tagged-devices" user, so you MUST also set TAILGATE_ALLOW (a login or
+#     tag:...) or TAILGATE_PUBLIC=true, otherwise the URL answers 403 to
+#     everyone.
+#
+# Secrets: the auth key is provided via a file (compose `secrets:`), never an
+# env var in this file and never --authkey in argv (both would leak into
+# `docker inspect` / `ps`). Create the key file first, e.g.:
+#   headscale preauthkeys create --user <login> --ephemeral --reusable > ts_authkey
+# (for a tagged node add --tags tag:apps and the matching TAILGATE_TAG below).
+#
+# The node name (TAILGATE_NAME) and the image label version (VERSION) come
+# from the environment or a `.env` file next to this compose file, e.g.:
+#   TAILGATE_NAME=ta-docker VERSION=$(git describe --tags --always --dirty) docker compose up -d
+
+services:
+  app:
+    # Any tiny web server will do. No `ports:` and no `expose:` — the app is
+    # reachable only from the tailgate container on the shared bridge network.
+    image: python:3.12-alpine
+    command: ["python", "-m", "http.server", "3000"]
+    restart: unless-stopped
+
+  tailgate:
+    build:
+      context: .
+      args:
+        # docker buildx build --platform linux/amd64,linux/arm64 .
+        VERSION: ${VERSION:-dev}
+    image: tailgate:example
+    environment:
+      TAILGATE_NAME: ${TAILGATE_NAME:-myapp}
+      # The auth key lives in a file mounted by Docker's secrets mechanism,
+      # never as a literal env value.
+      TAILGATE_AUTHKEY_FILE: /run/secrets/ts_authkey
+      TAILGATE_STATE_DIR: /var/lib/tailgate
+      TAILGATE_HEALTH_ADDR: 127.0.0.1:8099
+      # --- Gate (optional) -------------------------------------------------
+      # Default: closed to everyone but the node's owner. A tagged node's
+      # owner is the synthetic "tagged-devices" user, so with a tag you must
+      # uncomment one of the lines below or every request gets a 403.
+      # TAILGATE_TAG: tag:apps
+      # TAILGATE_ALLOW: max        # widens the gate to a login (repeat via comma)
+      # TAILGATE_PUBLIC: "true"    # open to whatever the tailnet ACL admits
+    command: ["http://app:3000"]
+    secrets:
+      - ts_authkey
+    volumes:
+      - tailgate-certs:/var/lib/tailgate
+    healthcheck:
+      # The image has no curl/wget, so the binary checks itself: GET /readyz
+      # (node Running + cert present) with a 3s timeout, exit 0/1.
+      test: ["CMD", "/tailgate", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    depends_on:
+      - app
+    # Deliberately absent: ports:, expose:, cap_add:, devices:, network_mode:,
+    # privileged:. tailgate needs only ordinary bridge networking plus outbound
+    # UDP (WireGuard) and TCP 443 (control plane); everything inbound arrives
+    # on the tailnet via tsnet's userspace stack.
+
+secrets:
+  ts_authkey:
+    file: ./ts_authkey # one-line preauth key; not committed
+
+volumes:
+  tailgate-certs:
