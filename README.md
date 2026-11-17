@@ -96,7 +96,7 @@ The gate injects these headers upstream (inbound copies are always stripped firs
 - `Tailscale-User-Profile-Pic`
 - `Tailscale-Node-Tags`
 
-**Tagged-node caveat:** a node started with `--tag` belongs to the synthetic `tagged-devices` user, so with the default gate it admits *nobody*. Pass `--allow <login>` or `--public` on tagged runs.
+**Tagged-node caveat:** tags come from the **preauth key**, and a key's tags are applied to *every* node that registers with it — `--tag` is only a request the key must permit, so a tagged key tags the node even without `--tag`. A tagged node belongs to the synthetic `tagged-devices` user, so with the default gate it admits *nobody*. Pass `--allow <login>` or `--public` on tagged runs.
 
 ## Docker
 
@@ -132,7 +132,9 @@ The registration step never prints the key and never fetches a certificate (that
 
 ### `tailgate selfcheck --name N`
 
-An end-to-end proof that needs no second device: it starts the tunnel exactly as `serve` would (same node, same cached cert for `N`) behind a built-in handler wrapped in the **real identity gate**, then starts a second ephemeral node named `N-cli` (no `--tag`, so it stands in for a second device on the same key) and fetches `https://<N>.<base>/` through it. Only the server node needs a cert; the client node needs none. Note: a *tagged* preauth key tags every node that uses it, so with a tagged key the client mirrors the server's tags (owner `tagged-devices`) rather than being the key's login.
+An end-to-end proof that needs no second device: it starts the tunnel exactly as `serve` would (same node, same cached cert for `N`) behind a built-in handler wrapped in the **real identity gate**, then starts a second ephemeral node named `N-cli` on the *same key* (so it stands in for a second device) and fetches `https://<N>.<base>/` through it. Only the server node needs a cert; the client node needs none.
+
+Because the client registers with the same preauth key, a **tagged** key makes the caller `tagged-devices` too — so on a tagged run, widen with `--allow tag:…` here (e.g. `selfcheck --name N --tag tag:apps --allow tag:apps`). `--allow <login>` is for *other, untagged* devices (a laptop, a CI box), which is the normal case when a tagged app node is reached from the rest of the tailnet.
 
 It therefore proves the whole path in one command: registration, MagicDNS resolution, the tailnet data path, the certificate chain (real Let's Encrypt, verified against system roots), and the identity gate. A `403` here is a real policy failure — the gate refused the caller — not a tunnel failure; the transport facts are still printed as `ok:` so you can tell the two apart.
 

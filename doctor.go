@@ -269,8 +269,11 @@ func (r *doctorReporter) checkNode(ctx context.Context, cfg *Config) {
 	}
 	if len(tags) == 0 {
 		r.line("ok", "tags", "none (untagged)")
+	} else if len(cfg.Tags) == 0 {
+		// Tags applied without any --tag request come from the preauth key.
+		r.line("ok", "tags", fmt.Sprintf("%s (from the preauthkey)", strings.Join(tags, ",")))
 	} else {
-		r.line("ok", "tags", strings.Join(tags, ","))
+		r.line("ok", "tags", fmt.Sprintf("%s (requested with --tag)", strings.Join(tags, ",")))
 	}
 
 	switch {
