@@ -54,6 +54,63 @@ Open `https://myapp.ts.43v.de/` from any device on the tailnet.
 
 Build it from this repo with `go build ./...` (or `go install .`).
 
+## Storing the preauth key
+
+The node is ephemeral (there is no persisted identity), so the key is read on
+every run. Pick a source that fits how you start `tailgate`:
+
+1. **`--authkey-command` with Strongbox** (what this machine uses):
+   ```sh
+   tailgate --name myapp --authkey-command 'strongbox-cli get --database 343max.de TS_AUTHKEY --field password' 8080
+   ```
+   Or once, in `~/.config/tailgate/config` (flags > env > file):
+   ```
+   control=https://headscale.343max.de
+   authkey_command=strongbox-cli get --database 343max.de TS_AUTHKEY --field password
+   ```
+   Add `--unlock` to the command if the vault is normally locked — Strongbox
+   then raises its own biometric/master-password prompt and `tailgate` blocks
+   until it is answered. The secret never appears in argv, in the environment,
+   or in `ps`; only the *command* does (and it is not a secret).
+
+2. **`--authkey-command` with the macOS Keychain** — best fit for unattended
+   runs (launchd), because the login keychain is unlocked at login:
+   ```sh
+   # one-time setup (paste the key at the prompt, it is not echoed)
+   security add-generic-password -a "$USER" -s tailgate-authkey -w
+   # then, unattended:
+   tailgate --name myapp --authkey-command 'security find-generic-password -s tailgate-authkey -w' 8080
+   ```
+   The first read may raise "wants to access … in your keychain" — choose
+   **Always Allow**, otherwise unattended runs fail.
+
+3. **`--authkey-file` with `0600`** — simplest, plaintext at rest:
+   ```sh
+   install -m 0600 /dev/null ~/.config/tailgate/authkey   # then paste the key
+   tailgate --name myapp --authkey-file ~/.config/tailgate/authkey 8080
+   ```
+   Fine if the disk is encrypted (FileVault) and the key is scoped; it is the
+   form the Docker examples use (compose `secrets:` → `TAILGATE_AUTHKEY_FILE`).
+   Mount it `0400`/root-owned in containers; a compose "secret" is a
+   bind-mounted file, not encrypted at rest — only Docker Swarm secrets are.
+
+4. **What not to do**: `TAILGATE_AUTHKEY`/`TS_AUTHKEY` in a shell profile or
+   launchd plist, and `--authkey` on the command line — both land in `ps`,
+   shell history, launchd plists and `docker inspect`.
+
+5. **Because nodes are ephemeral, the key is read on every run** (there is no
+   persisted node identity, by design) — so unattended setups need an unlock
+   path that does not require a human (login keychain, or a `0600` file), and
+   interactive ones can afford a Touch ID prompt.
+
+6. **Scope and rotation**: mint the key with `--tags tag:apps` so it can only
+   ever create app nodes (then restrict `tag:apps` in the ACL policy); use a
+   bounded `--expiration` (e.g. `1y`, not `100y`) and recreate it when it
+   expires; `headscale preauthkeys list` shows `Reusable`/`Ephemeral`/`Used`/
+   `Expiration`; old keys can be expired with the CLI. `tailgate doctor`
+   reports *which source* won and the masked key, and a failing command now
+   prints its stderr line.
+
 ## Flags
 
 Every flag has a `TAILGATE_*` environment equivalent, and precedence is **flags > env > config file** (`$XDG_CONFIG_HOME/tailgate/config`, falling back to `~/.config/tailgate/config`).

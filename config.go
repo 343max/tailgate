@@ -257,12 +257,36 @@ func loadAuthKeyValue(mode, val string) (string, error) {
 		// string (e.g. "strongbox read tailgate-authkey") is visible.
 		out, err := exec.Command("sh", "-c", val).Output()
 		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				msg := err.Error()
+				if line := lastNonEmptyLine(ee.Stderr); line != "" {
+					msg += ": " + line
+				}
+				return "", errors.New(msg + "\n  command: " + val)
+			}
 			return "", err
 		}
 		return strings.TrimSpace(string(out)), nil
 	default:
 		return "", fmt.Errorf("unknown auth key source %q", mode)
 	}
+}
+
+// lastNonEmptyLine returns the final non-blank line of a command's stderr,
+// trimmed and truncated, for inclusion in a diagnostic. The command's stdout is
+// deliberately never inspected here (it is the key).
+func lastNonEmptyLine(stderr []byte) string {
+	lines := strings.Split(strings.TrimRight(string(stderr), "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			if len(line) > 200 {
+				line = line[:200] + "\u2026"
+			}
+			return line
+		}
+	}
+	return ""
 }
 
 // portString reports whether s is a valid TCP port number (1-65535).
