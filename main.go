@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -91,8 +92,26 @@ func runServe(cfg *Config, upstreamRaw string, child []string) int {
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Record the first signal so we can exit 128+signum, and cancel ctx so
+	// in-flight startup (Up, cert warm) aborts.
+	var signum atomic.Int32
+	go func() {
+		s, ok := <-sigCh
+		if !ok {
+			return
+		}
+		if ss, ok := s.(syscall.Signal); ok {
+			signum.Store(int32(ss))
+		}
+		cancel()
+	}()
 
 	var clean cleanupList
 	defer clean.run()
@@ -129,6 +148,17 @@ func runServe(cfg *Config, upstreamRaw string, child []string) int {
 		progressf("cert cached until %s", leaf.NotAfter.Format(time.RFC3339))
 	} else {
 		progressf("cert issued in %s (valid until %s)", took.Round(time.Millisecond), leaf.NotAfter.Format(time.RFC3339))
+	}
+
+	// A tagged node's owner is the synthetic "tagged-devices" user, so with
+	// the default gate it admits nobody. Make that discoverable instead of a
+	// silent 403 later.
+	var selfTags []string
+	if n.st.Self.Tags != nil {
+		selfTags = n.st.Self.Tags.AsSlice()
+	}
+	if len(selfTags) > 0 && !cfg.Public && len(cfg.Allow) == 0 {
+		progressf("warning: node is tagged (%s); a tagged node's owner is the synthetic \"tagged-devices\" user,\nso the default gate admits nobody. Pass --allow <login> or --public to let callers in.", strings.Join(selfTags, ","))
 	}
 
 	// 4. Start the proxy, redirect and health servers.
@@ -181,10 +211,10 @@ func runServe(cfg *Config, upstreamRaw string, child []string) int {
 
 	// 6. Child command or block until signal.
 	if len(child) > 0 {
-		return runChild(child, ctx)
+		return runChild(child, ctx, &signum)
 	}
 	<-ctx.Done()
-	return 0
+	return 128 + int(signum.Load())
 }
 
 func ipsString(ips []netip.Addr) string {
@@ -197,8 +227,9 @@ func ipsString(ips []netip.Addr) string {
 
 // runChild starts a command with the caller's stdio and cwd intact, then ties
 // its lifetime to the tunnel: when it exits we tear down and exit with its
-// status; on our own signal we TERM it, wait up to 5s, then KILL it.
-func runChild(argv []string, ctx context.Context) int {
+// status; on our own signal we TERM it, wait up to 5s, then KILL it and exit
+// 128+signum.
+func runChild(argv []string, ctx context.Context, signum *atomic.Int32) int {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -226,7 +257,7 @@ func runChild(argv []string, ctx context.Context) int {
 			}
 		}
 		fmt.Fprintln(os.Stderr, "shutting down")
-		return 1
+		return 128 + int(signum.Load())
 	}
 }
 

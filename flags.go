@@ -183,11 +183,12 @@ Flags:
   -state-dir string
         state directory holding the cert cache (default $XDG_STATE_HOME/tailgate)
   -allow value
-        allow a login or tag:... (repeatable; replaces the owner default)
+        allow a login or tag:... (repeatable; adds to the owner)
   -public
         allow every caller the tailnet ACL already admits
   -tag value
-        advertise an ACL tag (repeatable; key must carry it)
+        advertise an ACL tag (repeatable; key must carry it; a tagged
+        node needs --allow or --public to be reachable)
   -http-redirect
         also listen on :80 and 301 to https (default true)
   -health-addr string
@@ -210,6 +211,9 @@ Precedence: flags > env > config file ($XDG_CONFIG_HOME/tailgate/config).
 Examples:
   tailgate --name ta-core 8080
   tailgate --name ta-core 8080 -- bun dev
-  tailgate --name ta-core --tag tag:apps 127.0.0.1:3000
-`)
+  tailgate --name ta-core --tag tag:apps --allow max 127.0.0.1:3000
+
+Note: an untagged node is reachable by its owner by default. A node started
+with --tag has the synthetic "tagged-devices" owner, so reach it with
+--allow <login> or --public.`)
 }

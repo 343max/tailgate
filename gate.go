@@ -22,8 +22,8 @@ var tailscaleHeaders = []string{
 	"Tailscale-Node-Tags",
 }
 
-// gate enforces the identity policy. The default is closed: only the node's
-// own owner passes. --allow replaces that default; --public opens it to
+// gate enforces the identity policy. The default is closed to everyone but
+// the node's own owner. --allow widens that (additively); --public opens it to
 // everyone the tailnet ACL already admits.
 type gate struct {
 	public  bool
@@ -62,16 +62,13 @@ func (g *gate) wrap(next http.Handler) http.Handler {
 	})
 }
 
-// allowed decides whether a caller may pass. When --allow entries are present
-// they fully replace the owner default; otherwise only the owner passes.
+// allowed decides whether a caller may pass: any --allow entry matches, or the
+// caller is the node's owner. --allow widens the policy; it never narrows it.
 func (g *gate) allowed(who *apitype.WhoIsResponse) bool {
-	if len(g.allow) > 0 {
-		for _, entry := range g.allow {
-			if matchesAllow(entry, who) {
-				return true
-			}
+	for _, entry := range g.allow {
+		if matchesAllow(entry, who) {
+			return true
 		}
-		return false
 	}
 	return who.UserProfile != nil && who.UserProfile.ID == g.ownerID
 }
