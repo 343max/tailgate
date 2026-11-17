@@ -46,7 +46,7 @@ func runSelfcheck(cfg *Config) int {
 	}
 
 	// 1. Server node, exactly as serve.
-	n, err := startNode(ctx, cfg, cfg.Verbose, cfg.Quiet, &clean)
+	n, err := startNode(ctx, cfg, cfg.Verbose, true, &clean)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tailgate: %v\n", err)
 		return 1
@@ -68,13 +68,17 @@ func runSelfcheck(cfg *Config) int {
 		return 1
 	}
 
+	// The server handler is wrapped in the real identity gate, so selfcheck
+	// proves the same policy serve applies: a caller the gate refuses must
+	// fail here too, not silently pass.
+	gateHandler := newGate(cfg.Public, cfg.Allow, n.st.Self.UserID, n.lc.WhoIs).wrap(selfcheckHandler(n.lc))
 	rawLn, err := n.srv.Listen("tcp", ":443")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tailgate: listen :443: %v\n", err)
 		return 1
 	}
 	httpSrv := &http.Server{
-		Handler:           selfcheckHandler(n.lc),
+		Handler:           gateHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig:         &tls.Config{GetCertificate: n.lc.GetCertificate},
 	}
@@ -91,7 +95,7 @@ func runSelfcheck(cfg *Config) int {
 	clientCfg.Tags = nil
 	clientCfg.Allow = nil
 	clientCfg.Public = false
-	cn, err := startNode(ctx, &clientCfg, cfg.Verbose, cfg.Quiet, &clean)
+	cn, err := startNode(ctx, &clientCfg, cfg.Verbose, true, &clean)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tailgate: client node: %v\n", err)
 		return 1
@@ -111,38 +115,35 @@ func runSelfcheck(cfg *Config) int {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 
 	failed := false
-	if resp.StatusCode != http.StatusOK {
-		fmt.Printf("FAIL: status %d (want 200)\n", resp.StatusCode)
-		failed = true
-	} else {
+
+	switch resp.StatusCode {
+	case http.StatusOK:
 		fmt.Printf("ok: https://%s/ -> HTTP %d\n", domain, resp.StatusCode)
-	}
-
-	if !strings.Contains(string(body), "tailgate selfcheck") {
-		fmt.Printf("FAIL: body did not match (got %q)\n", strings.TrimSpace(string(body)))
-		failed = true
-	} else {
-		fmt.Printf("ok: body matches (%d bytes)\n", len(body))
-	}
-
-	if resp.Proto != "HTTP/2.0" {
-		fmt.Printf("FAIL: negotiated %s (want HTTP/2)\n", resp.Proto)
-		failed = true
-	} else {
-		fmt.Printf("ok: protocol HTTP/2\n")
-	}
-
-	if resp.TLS == nil {
-		fmt.Println("FAIL: no TLS connection state")
-		failed = true
-	} else {
-		fmt.Printf("ok: TLS %s\n", tlsVersionString(resp.TLS.Version))
-		if len(resp.TLS.VerifiedChains) == 0 {
-			fmt.Println("FAIL: certificate chain not verified")
+		if !strings.Contains(string(body), "tailgate selfcheck") {
+			fmt.Printf("FAIL: body did not match (got %q)\n", strings.TrimSpace(string(body)))
 			failed = true
 		} else {
-			issuer := resp.TLS.PeerCertificates[0].Issuer
-			fmt.Printf("ok: chain verified, issuer CN=%s (O=%s)\n", issuer.CommonName, strings.Join(issuer.Organization, ", "))
+			fmt.Printf("ok: body matches (%d bytes)\n", len(body))
+		}
+		if !reportTLS(resp) {
+			failed = true
+		}
+	case http.StatusForbidden:
+		// The tunnel, cert and data path all work; the identity gate refused
+		// the caller. That is a real policy failure, not a transport failure.
+		// Print the transport facts first so a gate denial can't hide a
+		// broken tunnel or cert.
+		if !reportTLS(resp) {
+			failed = true
+		}
+		reason := strings.TrimPrefix(strings.TrimSpace(string(body)), "forbidden: ")
+		fmt.Printf("FAIL: gate denied the caller (%s) — pass --allow <login>, --allow tag:…, or --public to admit them\n", reason)
+		failed = true
+	default:
+		fmt.Printf("FAIL: unexpected status %d\n", resp.StatusCode)
+		failed = true
+		if !reportTLS(resp) {
+			failed = true
 		}
 	}
 
@@ -152,6 +153,33 @@ func runSelfcheck(cfg *Config) int {
 	}
 	fmt.Println("PASS")
 	return 0
+}
+
+// reportTLS prints the protocol, TLS version and certificate-chain facts of a
+// completed response and reports whether they all held.
+func reportTLS(resp *http.Response) bool {
+	ok := true
+	if resp.Proto != "HTTP/2.0" {
+		fmt.Printf("FAIL: negotiated %s (want HTTP/2)\n", resp.Proto)
+		ok = false
+	} else {
+		fmt.Println("ok: protocol HTTP/2")
+	}
+
+	if resp.TLS == nil {
+		fmt.Println("FAIL: no TLS connection state")
+		ok = false
+	} else {
+		fmt.Printf("ok: TLS %s\n", tlsVersionString(resp.TLS.Version))
+		if len(resp.TLS.VerifiedChains) == 0 {
+			fmt.Println("FAIL: certificate chain not verified")
+			ok = false
+		} else {
+			issuer := resp.TLS.PeerCertificates[0].Issuer
+			fmt.Printf("ok: chain verified, issuer CN=%s (O=%s)\n", issuer.CommonName, strings.Join(issuer.Organization, ", "))
+		}
+	}
+	return ok
 }
 
 // selfcheckHandler answers any path with a small deterministic body carrying

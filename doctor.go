@@ -248,7 +248,7 @@ func (r *doctorReporter) checkNode(ctx context.Context, cfg *Config) {
 	var clean cleanupList
 	defer clean.run()
 
-	n, err := startNode(ctx, cfg, cfg.Verbose, cfg.Quiet, &clean)
+	n, err := startNode(ctx, cfg, cfg.Verbose, true, &clean)
 	if err != nil {
 		r.line("FAIL", "registration", err.Error())
 		return

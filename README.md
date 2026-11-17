@@ -5,7 +5,7 @@ A personal ngrok for your own [headscale](https://headscale.net/) tailnet. `tail
 It uses [`tailscale.com/tsnet`](https://pkg.go.dev/tailscale.com/tsnet) to run an ephemeral node, lets headscale's control plane mint a real Let's Encrypt certificate for the node's MagicDNS name, and reverse-proxies inbound HTTPS to your local app.
 
 ```
-localhost:8080   ──▶   https://ta-core.ts.43v.de/   (tailnet only)
+localhost:8080   ──▶   https://myapp.ts.43v.de/   (tailnet only)
 ```
 
 Only HTTP(S) upstreams are supported; there is no raw TCP mode.
@@ -47,10 +47,10 @@ echo hskey-... > ~/.config/tailgate/authkey
 export TAILGATE_AUTHKEY_FILE="$HOME/.config/tailgate/authkey"
 
 # 3. publish your app
-tailgate --name ta-core 8080
+tailgate --name myapp 8080
 ```
 
-Open `https://ta-core.ts.43v.de/` from any device on the tailnet.
+Open `https://myapp.ts.43v.de/` from any device on the tailnet.
 
 Build it from this repo with `go build ./...` (or `go install .`).
 
@@ -100,7 +100,11 @@ The gate injects these headers upstream (inbound copies are always stripped firs
 
 ## Docker
 
-`docker-compose.example.yaml` (in this repo) shows a worked example: build the binary, mount the preauth key read-only, pass `--name`/`--control`/`--authkey-file`, and publish the upstream over the tailnet. The file is owned separately — if it isn't in your checkout yet, the shape is: a single service that builds from the `Dockerfile`, mounts a key file into the container, and runs `tailgate --authkey-file /run/secrets/authkey --name ... <upstream>`.
+`docker-compose.example.yaml` (in this repo) runs a worked example: an `app` service and a `tailgate` service on one bridge network, with the app reachable only from the tailgate container. There are deliberately **no `ports:`/`expose:`/`cap_add:`/`devices:`** and no `privileged:`/`network_mode:` — tailgate needs only ordinary bridge networking plus outbound UDP (WireGuard) and TCP 443 (control plane); inbound traffic arrives on the tailnet through tsnet's userspace stack.
+
+The preauth key is provided via compose `secrets:` (a file mounted at `/run/secrets/ts_authkey`, referenced by `TAILGATE_AUTHKEY_FILE`), never as a literal env value or argv. The cert cache lives on a named volume (`tailgate-certs` → `/var/lib/tailgate`) so a recreate reuses the cached Let's Encrypt cert instead of burning a new ACME issuance; node identity stays throwaway (ephemeral key). The container healthcheck is the binary checking itself: `["CMD", "/tailgate", "healthcheck"]`. `TAILGATE_NAME` and the image `VERSION` come from the environment (or a `.env` file).
+
+The image is distroless (`gcr.io/distroless/static-debian12:nonroot`), runs as the non-root user `65532`, is ~23 MB, and needs no privileges — no `NET_ADMIN`, no `/dev/net/tun`, no capabilities.
 
 ## Doctor and selfcheck
 
@@ -128,7 +132,9 @@ The registration step never prints the key and never fetches a certificate (that
 
 ### `tailgate selfcheck --name N`
 
-An end-to-end proof that needs no second device: it starts the tunnel exactly as `serve` would (same node, same cached cert for `N`) behind a built-in handler, then starts a second ephemeral node named `N-cli` and fetches `https://<N>.<base>/` through it. Only the server node needs a cert; the client node needs none.
+An end-to-end proof that needs no second device: it starts the tunnel exactly as `serve` would (same node, same cached cert for `N`) behind a built-in handler wrapped in the **real identity gate**, then starts a second ephemeral node named `N-cli` (no `--tag`, so it stands in for a second device on the same key) and fetches `https://<N>.<base>/` through it. Only the server node needs a cert; the client node needs none. Note: a *tagged* preauth key tags every node that uses it, so with a tagged key the client mirrors the server's tags (owner `tagged-devices`) rather than being the key's login.
+
+It therefore proves the whole path in one command: registration, MagicDNS resolution, the tailnet data path, the certificate chain (real Let's Encrypt, verified against system roots), and the identity gate. A `403` here is a real policy failure — the gate refused the caller — not a tunnel failure; the transport facts are still printed as `ok:` so you can tell the two apart.
 
 ```
 $ tailgate selfcheck --name ta-core
@@ -153,8 +159,9 @@ Once the cert is cached this takes a few seconds (the two node registrations dom
 | `rate limited` during cert warm | Let's Encrypt 5-duplicate-certs/week limit | Stop deleting the cert cache; wait for the window |
 | `502` from the upstream | The local app isn't listening on the upstream address | Check the upstream is up on `127.0.0.1:<port>` |
 | Tailnet devices can't reach it | ACL denies them (gate is a second, separate layer) | Fix the headscale ACL; `--public` only opens the gate, not the ACL |
-| curl shows HTTP/1.1, browser shows h2 | curl doesn't always attempt h2 on tailnet TLS; the server speaks both | Fine — use `curl --http2` to force h2 |
-| No HTTP/3 | The client side negotiates HTTP/2 only | HTTP/3 is not available; use h2 |
+| curl falls back to HTTP/1.1 | HTTP/2 is negotiated with clients that offer h2; curl may not offer it by default | Use `curl --http2`; the server speaks both |
+| Upstream hop is HTTP/1.1 | The app itself listens HTTP/1.1 on its port | Fine — only the tailnet hop is h2; the proxy talks to the app over HTTP/1.1 |
+| No HTTP/3 | tsnet serves HTTP/2 only | HTTP/3 is not available; use h2 |
 
 ## Limitations
 
