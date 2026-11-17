@@ -1,0 +1,163 @@
+# tailgate
+
+A personal ngrok for your own [headscale](https://headscale.net/) tailnet. `tailgate` publishes a local `host:port` as browser-trusted HTTPS on your tailnet, entirely in userspace — nothing is bound on the host's public interfaces, and no traffic leaves the tailnet.
+
+It uses [`tailscale.com/tsnet`](https://pkg.go.dev/tailscale.com/tsnet) to run an ephemeral node, lets headscale's control plane mint a real Let's Encrypt certificate for the node's MagicDNS name, and reverse-proxies inbound HTTPS to your local app.
+
+```
+localhost:8080   ──▶   https://ta-core.ts.43v.de/   (tailnet only)
+```
+
+Only HTTP(S) upstreams are supported; there is no raw TCP mode.
+
+## Prerequisites
+
+On the headscale side, node certificates need **headscale ≥ 0.30** and this DNS block (keys as in this repo's own setup):
+
+```yaml
+dns:
+  magic_dns: true
+  base_domain: ts.43v.de          # your tailnet's MagicDNS base
+  certificates:
+    enabled: true
+    zone: 43v.de                  # the public DNS zone that holds the base domain
+  challenge:
+    provider:
+      name: hetzner               # any provider headscale's ACME supports
+      api_token_path: /etc/headscale/hetzner-dns-token
+```
+
+`certificates.zone` is the zone headscale writes the ACME DNS-01 challenge record into. It is the *public* zone (e.g. `43v.de`) that contains your MagicDNS base (`ts.43v.de`), which is not necessarily equal to `base_domain`.
+
+You also need an **ephemeral, reusable** preauth key — the node identity is throwaway, and reusing one key avoids minting a fresh key per run:
+
+```sh
+headscale preauthkeys create --user you --ephemeral --reusable --expiration 100y
+# add --tags tag:apps if you plan to run tagged nodes
+```
+
+## Quick start
+
+```sh
+# 1. mint the key (once)
+headscale preauthkeys create --user you --ephemeral --reusable --expiration 100y
+
+# 2. hand it to tailgate via a file so it never shows in argv
+echo hskey-... > ~/.config/tailgate/authkey
+export TAILGATE_AUTHKEY_FILE="$HOME/.config/tailgate/authkey"
+
+# 3. publish your app
+tailgate --name ta-core 8080
+```
+
+Open `https://ta-core.ts.43v.de/` from any device on the tailnet.
+
+Build it from this repo with `go build ./...` (or `go install .`).
+
+## Flags
+
+Every flag has a `TAILGATE_*` environment equivalent, and precedence is **flags > env > config file** (`$XDG_CONFIG_HOME/tailgate/config`, falling back to `~/.config/tailgate/config`).
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--name` | (required for serve/selfcheck) | node name: lowercase `[a-z0-9-]`, ≤ 40 chars |
+| `--control` | `https://headscale.343max.de` | headscale control server URL |
+| `--authkey` | — | preauth key (literal) |
+| `--authkey-file` | — | read the key from a file |
+| `--authkey-command` | — | produce the key via `sh -c` (secret never in argv) |
+| `--state-dir` | `$XDG_STATE_HOME/tailgate` | state dir holding the cert cache |
+| `--allow` | — | allow a login or `tag:...` (repeatable; adds to the owner) |
+| `--public` | false | allow every caller the tailnet ACL already admits |
+| `--tag` | — | advertise an ACL tag (repeatable; key must carry it) |
+| `--http-redirect` | true | also listen on `:80` and 301 to https |
+| `--health-addr` | `127.0.0.1:8099` | loopback health listen address |
+| `--upstream-insecure` | false | skip TLS verification for an `https://` upstream |
+| `-q`, `--quiet` | false | print only the final URL |
+| `-v`, `--verbose` | false | verbose tsnet logs |
+
+Environment names: `TAILGATE_NAME`, `TAILGATE_CONTROL`, `TAILGATE_AUTHKEY` (fallback `TS_AUTHKEY`), `TAILGATE_AUTHKEY_FILE`, `TAILGATE_AUTHKEY_COMMAND`, `TAILGATE_STATE_DIR`, `TAILGATE_ALLOW`, `TAILGATE_PUBLIC`, `TAILGATE_TAG`, `TAILGATE_HTTP_REDIRECT`, `TAILGATE_HEALTH_ADDR`, `TAILGATE_UPSTREAM_INSECURE`, `TAILGATE_QUIET`, `TAILGATE_VERBOSE`.
+
+Config file keys (repeated keys accumulate for lists): `control`, `state_dir`, `authkey_command`, `allow`, `tag`.
+
+The upstream argument is a port (`8080`), `host:port` (`127.0.0.1:8080`), or an `http(s)://` URL.
+
+## State dir and the cert cache
+
+The cert cache lives at `<state-dir>/<name>/certs/<name>.<base>.crt`. First issuance takes ~26–44 s (Let's Encrypt, via headscale's DNS-01); every later run serves the same cert from disk in well under a second. **Keep it** — Let's Encrypt allows only 5 duplicate certificates per name per week, so deleting the cache repeatedly will hit the rate limit.
+
+## Identity gate
+
+By default the gate is **closed to everyone but the node's owner**. `--allow` widens it additively (it never narrows), and `--public` opens it to everyone the tailnet ACL already admits.
+
+The gate injects these headers upstream (inbound copies are always stripped first so callers can't spoof them):
+
+- `Tailscale-User-Login`
+- `Tailscale-User-Name`
+- `Tailscale-User-Profile-Pic`
+- `Tailscale-Node-Tags`
+
+**Tagged-node caveat:** a node started with `--tag` belongs to the synthetic `tagged-devices` user, so with the default gate it admits *nobody*. Pass `--allow <login>` or `--public` on tagged runs.
+
+## Docker
+
+`docker-compose.example.yaml` (in this repo) shows a worked example: build the binary, mount the preauth key read-only, pass `--name`/`--control`/`--authkey-file`, and publish the upstream over the tailnet. The file is owned separately — if it isn't in your checkout yet, the shape is: a single service that builds from the `Dockerfile`, mounts a key file into the container, and runs `tailgate --authkey-file /run/secrets/authkey --name ... <upstream>`.
+
+## Doctor and selfcheck
+
+### `tailgate doctor [--name N]`
+
+A preflight that checks, in order: the control server, the auth key, the state dir and cert cache, the health addr, and (with `--name`) a real one-shot ephemeral registration plus ACL sanity. It exits 0 unless something failed (warnings are fine).
+
+```
+$ tailgate doctor --name ta-core
+ok   control       https://headscale.343max.de/health -> HTTP 200 in 95ms
+ok   auth key      TS_AUTHKEY (env): hskey-auth… (len=88, hskey)
+ok   state dir     /Users/max/Library/Application Support/tailgate: exists and writable
+ok   state dir     cert cache ta-core.ts.43v.de: valid until 2027-02-15T18:08:15Z
+ok   health addr   127.0.0.1:8099: free
+ok   name          registered as ta-core.ts.43v.de
+ok   ip            tailnet IPs: 100.64.0.41, fd7a:115c:a1e0::29
+ok   tags          none (untagged)
+ok   cert domains  ta-core.ts.43v.de
+ok   acl           reachability from other devices depends on your tailnet ACL
+
+summary: ok
+```
+
+The registration step never prints the key and never fetches a certificate (that would spend a Let's Encrypt slot); `CertDomains` being non-empty is enough.
+
+### `tailgate selfcheck --name N`
+
+An end-to-end proof that needs no second device: it starts the tunnel exactly as `serve` would (same node, same cached cert for `N`) behind a built-in handler, then starts a second ephemeral node named `N-cli` and fetches `https://<N>.<base>/` through it. Only the server node needs a cert; the client node needs none.
+
+```
+$ tailgate selfcheck --name ta-core
+ok: https://ta-core.ts.43v.de/ -> HTTP 200
+ok: body matches (54 bytes)
+ok: protocol HTTP/2
+ok: TLS 1.3
+ok: chain verified, issuer CN=YE1 (O=Let's Encrypt)
+PASS
+```
+
+Once the cert is cached this takes a few seconds (the two node registrations dominate); a fresh name would add a ~26–44 s issuance.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Node comes up as `<name>-1` | A stale node (often from a hard kill) still holds the name; headscale renames collisions | `headscale nodes list`, then `headscale nodes delete -i <id>`; prefer a clean `tailgate` shutdown so logout reaps the node |
+| Registration fails: tags "invalid or not permitted" | The preauth key doesn't carry the requested tags | Recreate the key with `headscale preauthkeys create --tags tag:apps ...` |
+| `403` from the gate | Caller isn't the owner (or a tagged node has no `--allow`/`--public`) | Add `--allow <login>` / `--allow tag:...` / `--public` |
+| First run: `acme: order ... status: invalid`, then success | Known first-issuance flake (tls-alpn-01 probe); `tailgate` retries once | Nothing — it self-heals |
+| `rate limited` during cert warm | Let's Encrypt 5-duplicate-certs/week limit | Stop deleting the cert cache; wait for the window |
+| `502` from the upstream | The local app isn't listening on the upstream address | Check the upstream is up on `127.0.0.1:<port>` |
+| Tailnet devices can't reach it | ACL denies them (gate is a second, separate layer) | Fix the headscale ACL; `--public` only opens the gate, not the ACL |
+| curl shows HTTP/1.1, browser shows h2 | curl doesn't always attempt h2 on tailnet TLS; the server speaks both | Fine — use `curl --http2` to force h2 |
+| No HTTP/3 | The client side negotiates HTTP/2 only | HTTP/3 is not available; use h2 |
+
+## Limitations
+
+- HTTP(S) upstreams only — no raw TCP.
+- The node is ephemeral per run: identity, state and any non-cert data are thrown away on exit.
+- Tailnet-only reachability: no Funnel and no public-internet exposure.

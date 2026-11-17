@@ -55,8 +55,9 @@ func run(args []string) int {
 		printUsage(os.Stdout)
 		return 0
 	case "doctor":
-		fmt.Fprintln(os.Stderr, "tailgate doctor: not implemented yet")
-		return 1
+		return runDoctor(res.cfg)
+	case "selfcheck":
+		return runSelfcheck(res.cfg)
 	case "healthcheck":
 		return runHealthcheck(res.cfg.HealthAddr)
 	case "serve":

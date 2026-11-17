@@ -118,6 +118,8 @@ func parseArgs(args []string) (*parseResult, error) {
 	switch positional[0] {
 	case "doctor":
 		return &parseResult{cfg: cfg, action: "doctor"}, nil
+	case "selfcheck":
+		return &parseResult{cfg: cfg, action: "selfcheck"}, nil
 	case "healthcheck":
 		return &parseResult{cfg: cfg, action: "healthcheck"}, nil
 	}
