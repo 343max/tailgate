@@ -8,11 +8,13 @@
 #                                            https://<name>.<tailnet>/ on the tailnet
 #
 # The ONE thing you must understand before you touch this file:
-#   * The cert cache is the only state that matters. Mount it as a named
-#     volume (tailgate-certs, below) so a recreate reuses the cached Let's
-#     Encrypt cert instead of burning a new ACME issuance (Let's Encrypt
-#     allows 5 duplicate certs/week per name). Node identity is throwaway
-#     (ephemeral preauth key) and must NOT be persisted.
+#   * The state volume holds two things: the cert cache and the node
+#     identity. Mount it as a named volume (tailgate-certs, below) so a
+#     recreate reuses the cached Let's Encrypt cert instead of burning a new
+#     ACME issuance (Let's Encrypt allows 5 duplicate certs/week per name) and
+#     re-attaches to the same node, so the MagicDNS name and tailnet IP stay
+#     stable. Set TAILGATE_EPHEMERAL=true and mint an ephemeral key if you
+#     instead want the container's node thrown away on exit.
 #   * If you set TAILGATE_TAG, the node belongs to the synthetic
 #     "tagged-devices" user, so you MUST also set TAILGATE_ALLOW (a login or
 #     tag:...) or TAILGATE_PUBLIC=true, otherwise the URL answers 403 to
@@ -21,7 +23,8 @@
 # Secrets: the auth key is provided via a file (compose `secrets:`), never an
 # env var in this file and never --authkey in argv (both would leak into
 # `docker inspect` / `ps`). Create the key file first, e.g.:
-#   headscale preauthkeys create --user <login> --ephemeral --reusable > ts_authkey
+#   headscale preauthkeys create --user <login> --reusable > ts_authkey
+#   # (add --ephemeral when TAILGATE_EPHEMERAL=true)
 # (for a tagged node add --tags tag:apps and the matching TAILGATE_TAG below).
 #
 # The node name (TAILGATE_NAME) and the image label version (VERSION) come
@@ -49,27 +52,21 @@ services:
       # never as a literal env value.
       TAILGATE_AUTHKEY_FILE: /run/secrets/ts_authkey
       TAILGATE_STATE_DIR: /var/lib/tailgate
-      TAILGATE_HEALTH_ADDR: 127.0.0.1:8099
       # --- Gate (optional) -------------------------------------------------
-      # Default: closed to everyone but the node's owner. A tagged node's
-      # owner is the synthetic "tagged-devices" user, so with a tag you must
-      # uncomment one of the lines below or every request gets a 403.
-      # TAILGATE_TAG: tag:apps
-      # TAILGATE_ALLOW: max        # widens the gate to a login (repeat via comma)
-      # TAILGATE_PUBLIC: "true"    # open to whatever the tailnet ACL admits
+      # tailgate requests tag:tailgate by default, and a tagged node has no
+      # human owner: the gate then admits every caller your tailnet ACL already
+      # lets through. Narrow it to a login/tag (repeatable, comma-separated):
+      # TAILGATE_ALLOW: max
+      # ...or open it to everyone the ACL admits (same as the tagged default):
+      # TAILGATE_PUBLIC: "true"
+      # ...or ask for no tag at all (needs a key WITHOUT tags; then the gate is
+      # owner-only again):
+      # TAILGATE_NO_TAG: "true"
     command: ["http://app:3000"]
     secrets:
       - ts_authkey
     volumes:
       - tailgate-certs:/var/lib/tailgate
-    healthcheck:
-      # The image has no curl/wget, so the binary checks itself: GET /readyz
-      # (node Running + cert present) with a 3s timeout, exit 0/1.
-      test: ["CMD", "/tailgate", "healthcheck"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
     restart: unless-stopped
     depends_on:
       - app

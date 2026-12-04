@@ -22,14 +22,26 @@ var tailscaleHeaders = []string{
 	"Tailscale-Node-Tags",
 }
 
-// gate enforces the identity policy. The default is closed to everyone but
-// the node's own owner. --allow widens that (additively); --public opens it to
-// everyone the tailnet ACL already admits.
+// gate enforces the identity policy. For an untagged node the default is closed
+// to everyone but the node's own owner; --allow widens that (additively) and
+// --public opens it to everyone the tailnet ACL already admits.
+//
+// A tagged node has no human owner — its owner is the synthetic "tagged-devices"
+// user — so the owner check can never admit anyone. There the tailnet ACL is the
+// only meaningful policy, and taggedOpensGate opens the gate to exactly those
+// callers.
 type gate struct {
 	public  bool
 	allow   []string
 	ownerID tailcfg.UserID
 	whois   whoisFunc
+}
+
+// taggedOpensGate reports whether a tagged node should fall back to the tailnet
+// ACL as its only policy: the node is tagged and the caller asked for no
+// narrower policy (no --allow, no --public).
+func taggedOpensGate(tags []string, public bool, allow []string) bool {
+	return len(tags) > 0 && !public && len(allow) == 0
 }
 
 func newGate(public bool, allow []string, ownerID tailcfg.UserID, whois whoisFunc) *gate {

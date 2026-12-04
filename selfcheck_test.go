@@ -7,7 +7,7 @@ import (
 )
 
 func TestMaskKey(t *testing.T) {
-	if got, want := maskKey("hskey-auth-abcdef"), "hskey-auth"; got != want {
+	if got, want := maskKey("hskey-auth-0123456789ab-"+"f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0"), "hskey-auth-0123456789ab…"; got != want {
 		t.Fatalf("maskKey = %q, want %q", got, want)
 	}
 	if got, want := maskKey("short"), "short"; got != want {

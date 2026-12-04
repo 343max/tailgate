@@ -40,7 +40,7 @@ type parseResult struct {
 	cfg         *Config
 	upstreamRaw string
 	child       []string
-	action      string // "serve", "doctor", "healthcheck", "help"
+	action      string // "serve", "doctor", "selfcheck", "help"
 }
 
 // parseArgs parses flags with precedence flags > env > config file. Flags may
@@ -49,9 +49,9 @@ type parseResult struct {
 func parseArgs(args []string) (*parseResult, error) {
 	cfg := &Config{
 		Control:      defaultControl,
-		HealthAddr:   defaultHealthAddr,
 		HTTPRedirect: true,
 		StateDir:     defaultStateDir(),
+		Tags:         []string{defaultTag},
 	}
 
 	fileVals, err := loadConfigFile(configFilePath())
@@ -96,9 +96,11 @@ func parseArgs(args []string) (*parseResult, error) {
 	fs.BoolVar(&cfg.Public, "public", cfg.Public, "")
 	fs.Var(&allow, "allow", "")
 	fs.Var(&tag, "tag", "")
+	var noTag bool
+	fs.BoolVar(&noTag, "no-tag", cfg.NoTag, "")
 	fs.BoolVar(&cfg.HTTPRedirect, "http-redirect", cfg.HTTPRedirect, "")
-	fs.StringVar(&cfg.HealthAddr, "health-addr", cfg.HealthAddr, "")
 	fs.BoolVar(&cfg.UpstreamInsecure, "upstream-insecure", cfg.UpstreamInsecure, "")
+	fs.BoolVar(&cfg.Ephemeral, "ephemeral", cfg.Ephemeral, "")
 	fs.BoolVar(&cfg.Quiet, "q", cfg.Quiet, "")
 	fs.BoolVar(&cfg.Quiet, "quiet", cfg.Quiet, "")
 	fs.BoolVar(&cfg.Verbose, "v", cfg.Verbose, "")
@@ -112,16 +114,37 @@ func parseArgs(args []string) (*parseResult, error) {
 		return nil, usageErrorf("%s", err)
 	}
 
+	// Tag precedence, highest first: --tag/--no-tag, then env, then config.
+	if tag.set && noTag {
+		return nil, usageErrorf("--tag and --no-tag are mutually exclusive")
+	}
+	switch {
+	case tag.set:
+		cfg.NoTag = false
+	case noTag, cfg.NoTag:
+		cfg.NoTag = true
+	}
+	cfg.Tags = cleanTags(cfg.Tags)
+	if cfg.NoTag {
+		cfg.Tags = nil
+	}
+	if err := validateTags(cfg.Tags); err != nil {
+		return nil, usageErrorf("%s", err)
+	}
+
 	if len(positional) == 0 {
 		return nil, usageErrorf("missing upstream (e.g. 8080, 127.0.0.1:8080, http://app:3000)")
 	}
 	switch positional[0] {
+	case "healthcheck":
+		// Removed: tailgate has no health endpoint any more. Say so instead of
+		// letting the name fall through as an upstream and complaining about a
+		// missing --name.
+		return nil, usageErrorf("healthcheck was removed: tailgate no longer serves a health endpoint; readiness is the URL line on stdout")
 	case "doctor":
 		return &parseResult{cfg: cfg, action: "doctor"}, nil
 	case "selfcheck":
 		return &parseResult{cfg: cfg, action: "selfcheck"}, nil
-	case "healthcheck":
-		return &parseResult{cfg: cfg, action: "healthcheck"}, nil
 	}
 	if len(positional) > 1 {
 		return nil, usageErrorf("unexpected argument %q", positional[1])
@@ -160,8 +183,7 @@ func permuteFlags(fs *flag.FlagSet, args []string) (flags, positional []string) 
 
 func printUsage(w io.Writer) {
 	fmt.Fprint(w, `usage: tailgate [flags] <upstream> [-- <command> ...]
-       tailgate healthcheck
-       tailgate doctor
+       tailgate doctor [--name N]
 
 Publishes a local host:port as browser-trusted HTTPS on a self-hosted
 headscale tailnet. Nothing is published on the host; networking is userspace.
@@ -189,24 +211,29 @@ Flags:
   --public
         allow every caller the tailnet ACL already admits
   --tag value
-        advertise an ACL tag (repeatable; key must carry it; a tagged
-        node needs --allow or --public to be reachable)
+        advertise an ACL tag (repeatable; default "tag:tailgate"; the key
+        must carry it; a tagged node is gated by the tailnet ACL)
+  --no-tag
+        request no tag at all (needs a key without tags; untagged nodes
+        are gated by their owner)
   --http-redirect
         also listen on :80 and 301 to https (default true)
-  --health-addr string
-        loopback health listen address (default "127.0.0.1:8099")
   --upstream-insecure
         skip TLS verification for an https:// upstream
+  --ephemeral
+        throw the node identity away on exit (needs an ephemeral preauth
+        key); the default is a persistent identity that re-attaches to the
+        same node, name and tailnet IP on the next run
   -q, --quiet
-        print only the final URL
+        print only the final URL (no progress output or QR code)
   -v, --verbose
         enable verbose tsnet logs
 
 Every flag has a TAILGATE_* environment equivalent (e.g. TAILGATE_NAME,
 TAILGATE_CONTROL, TAILGATE_AUTHKEY, TAILGATE_AUTHKEY_FILE,
 TAILGATE_AUTHKEY_COMMAND, TAILGATE_STATE_DIR, TAILGATE_ALLOW, TAILGATE_PUBLIC,
-TAILGATE_TAG, TAILGATE_HTTP_REDIRECT, TAILGATE_HEALTH_ADDR,
-TAILGATE_UPSTREAM_INSECURE, TAILGATE_QUIET, TAILGATE_VERBOSE).
+TAILGATE_TAG, TAILGATE_NO_TAG, TAILGATE_HTTP_REDIRECT, TAILGATE_UPSTREAM_INSECURE,
+TAILGATE_EPHEMERAL, TAILGATE_QUIET, TAILGATE_VERBOSE).
 Flags accept one or two leading dashes: --name and -name are the same.
 TS_AUTHKEY is also accepted as a fallback for TAILGATE_AUTHKEY.
 Precedence: flags > env > config file ($XDG_CONFIG_HOME/tailgate/config).
@@ -219,7 +246,7 @@ Examples:
   tailgate --name ta-core 8080 -- bun dev
   tailgate --name ta-core --tag tag:apps --allow max 127.0.0.1:3000
 
-Note: an untagged node is reachable by its owner by default. A node started
-with --tag has the synthetic "tagged-devices" owner, so reach it with
---allow <login> or --public.`)
+Note: the default tag is tag:tailgate, so a node is gated by your tailnet ACL
+("--allow <login|tag:...>" narrows that). An untagged node (--no-tag, needs a
+key without tags) is reachable by its owner only.`)
 }

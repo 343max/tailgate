@@ -52,13 +52,13 @@ COPY --from=build /out/tailgate /tailgate
 COPY --chown=65532:65532 --from=build /out/var/lib/tailgate /var/lib/tailgate
 
 # Mount this as a named volume. It holds <state>/<name>/certs/<domain>.crt|.key
-# (the cached Let's Encrypt cert) plus tsnet's profile data — the only state
-# worth persisting. Node identity is throwaway (ephemeral preauth key + an
-# in-memory store) by design and is not persisted.
+# (the cached Let's Encrypt cert) plus the node identity tsnet persists, so a
+# recreated container re-attaches to the same node (stable name and IP) instead
+# of registering a new one. Set TAILGATE_EPHEMERAL=true for a throwaway node.
 VOLUME /var/lib/tailgate
 
 # No EXPOSE on purpose: tailgate publishes nothing on the host or bridge
-# network. The only listeners are the tailnet :443 (inside tsnet's userspace
-# stack) and the loopback health address.
+# network. The only listener is the tailnet :443 inside tsnet's userspace
+# stack.
 
 ENTRYPOINT ["/tailgate"]

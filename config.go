@@ -13,8 +13,7 @@ import (
 )
 
 const (
-	defaultControl    = "https://headscale.343max.de"
-	defaultHealthAddr = "127.0.0.1:8099"
+	defaultControl = "https://headscale.343max.de"
 )
 
 // Config holds every resolved setting. Auth key sources are kept separate so
@@ -26,11 +25,20 @@ type Config struct {
 	Allow            []string
 	Public           bool
 	Tags             []string
+	NoTag            bool // --no-tag / TAILGATE_NO_TAG / no_tag: request no tag
 	HTTPRedirect     bool
-	HealthAddr       string
 	UpstreamInsecure bool
 	Quiet            bool
 	Verbose          bool
+
+	// Ephemeral throws the node identity away on exit: tsnet logs out and
+	// headscale deletes the node. It trades a stable name and IP for guaranteed
+	// cleanup and needs an ephemeral preauth key. Off by default — a persistent
+	// identity re-attaches to the same node (same name, same tailnet IP) on the
+	// next run, which is what keeps MagicDNS and the data path warm across
+	// restarts (peers cache a peer's A record for a few seconds, and a miss
+	// while the node is absent leaves them an NXDOMAIN for ~10s).
+	Ephemeral bool
 
 	// AuthKey is the resolved preauth key (set by resolveAuthKey; never logged).
 	AuthKey string
@@ -48,6 +56,38 @@ type Config struct {
 // nameRe matches a valid tailgate node name: lowercase [a-z0-9-], at most 40
 // characters, with no leading or trailing hyphen.
 var nameRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$`)
+
+// defaultTag is requested for every node unless --tag/TAILGATE_TAG/tag= say
+// otherwise or --no-tag is passed. A tagged node belongs to the synthetic
+// "tagged-devices" user, so the tailnet ACL — not the owner check — is the
+// policy for it (see taggedOpensGate).
+const defaultTag = "tag:tailgate"
+
+// tagRe matches a tailscale ACL tag: tag:<lowercase name>.
+var tagRe = regexp.MustCompile(`^tag:[a-z0-9][a-z0-9-]*$`)
+
+// validateTags rejects anything that is not a tag:name, so a typo like
+// "app:tailgate" fails here instead of at registration time.
+func validateTags(tags []string) error {
+	for _, t := range tags {
+		if !tagRe.MatchString(t) {
+			return fmt.Errorf("--tag %q: must look like tag:name (lowercase letters, digits, hyphens), e.g. tag:tailgate", t)
+		}
+	}
+	return nil
+}
+
+// cleanTags drops empty entries (--tag "" is how a list-valued flag can be
+// emptied by hand).
+func cleanTags(tags []string) []string {
+	out := tags[:0]
+	for _, t := range tags {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
 
 func validateName(name string) error {
 	if name == "" {
@@ -134,8 +174,17 @@ func applyFileConfig(cfg *Config, m map[string][]string) {
 	if v := lastValue(m, "authkey_command"); v != "" {
 		cfg.AuthKeyCmdFile = v
 	}
+	if v := lastValue(m, "ephemeral"); v != "" {
+		cfg.Ephemeral = envBool(v)
+	}
 	cfg.Allow = append(cfg.Allow, m["allow"]...)
-	cfg.Tags = append(cfg.Tags, m["tag"]...)
+	if tags, ok := m["tag"]; ok {
+		// tag= in the file replaces the built-in default.
+		cfg.Tags = append([]string(nil), tags...)
+	}
+	if v := lastValue(m, "no_tag"); v != "" {
+		cfg.NoTag = envBool(v)
+	}
 }
 
 func applyEnv(cfg *Config) {
@@ -167,17 +216,20 @@ func applyEnv(cfg *Config) {
 	if v, ok := os.LookupEnv("TAILGATE_TAG"); ok {
 		cfg.Tags = splitList(v)
 	}
+	if v, ok := os.LookupEnv("TAILGATE_NO_TAG"); ok {
+		cfg.NoTag = envBool(v)
+	}
 	if v, ok := os.LookupEnv("TAILGATE_PUBLIC"); ok {
 		cfg.Public = envBool(v)
 	}
 	if v, ok := os.LookupEnv("TAILGATE_HTTP_REDIRECT"); ok {
 		cfg.HTTPRedirect = envBool(v)
 	}
-	if v, ok := os.LookupEnv("TAILGATE_HEALTH_ADDR"); ok {
-		cfg.HealthAddr = v
-	}
 	if v, ok := os.LookupEnv("TAILGATE_UPSTREAM_INSECURE"); ok {
 		cfg.UpstreamInsecure = envBool(v)
+	}
+	if v, ok := os.LookupEnv("TAILGATE_EPHEMERAL"); ok {
+		cfg.Ephemeral = envBool(v)
 	}
 	if v, ok := os.LookupEnv("TAILGATE_QUIET"); ok {
 		cfg.Quiet = envBool(v)

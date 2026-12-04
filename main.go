@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"tailscale.com/util/qrcodes"
 )
 
 // cleanupList runs registered cleanups in reverse order on every exit path so
@@ -58,8 +60,6 @@ func run(args []string) int {
 		return runDoctor(res.cfg)
 	case "selfcheck":
 		return runSelfcheck(res.cfg)
-	case "healthcheck":
-		return runHealthcheck(res.cfg.HealthAddr)
 	case "serve":
 		return runServe(res.cfg, res.upstreamRaw, res.child)
 	}
@@ -127,7 +127,7 @@ func runServe(cfg *Config, upstreamRaw string, child []string) int {
 	// 2. Validate the DNS name and cert domains.
 	domain := strings.TrimSuffix(n.st.Self.DNSName, ".")
 	if !strings.HasPrefix(domain, cfg.Name+".") {
-		fmt.Fprintf(os.Stderr, "tailgate: name mismatch: asked for %q, got %q — a stale node is likely holding the name (headscale renames collisions to <name>-1). Find it with:\n  headscale nodes list\nand remove it with:\n  headscale nodes delete -i <id>\n%s\n", cfg.Name, domain, ephemeralKeyHint)
+		fmt.Fprintf(os.Stderr, "tailgate: name mismatch: asked for %q, got %q — another node already holds that name (headscale renames collisions to <name>-1). The key in use is %s; find its row in `headscale preauthkeys list`.\n%s\n", cfg.Name, domain, maskKey(cfg.AuthKey), staleNodeHint(cfg.Ephemeral))
 		return 1
 	}
 	if len(n.st.CertDomains) == 0 || !slices.Contains(n.st.CertDomains, domain) {
@@ -137,32 +137,37 @@ func runServe(cfg *Config, upstreamRaw string, child []string) int {
 	progressf("node %s (%s)", domain, ipsString(n.st.Self.TailscaleIPs))
 
 	// 3. Warm the certificate.
-	state := &healthState{}
-	state.running.Store(true)
 	leaf, cached, took, err := warmCert(ctx, n.lc, n.srv.Dir, domain, progressf)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tailgate: %v\n", err)
 		return 1
 	}
-	state.cert.Store(true)
 	if cached {
 		progressf("cert cached until %s", leaf.NotAfter.Format(time.RFC3339))
 	} else {
 		progressf("cert issued in %s (valid until %s)", took.Round(time.Millisecond), leaf.NotAfter.Format(time.RFC3339))
 	}
 
-	// A tagged node's owner is the synthetic "tagged-devices" user, so with
-	// the default gate it admits nobody. Make that discoverable instead of a
-	// silent 403 later.
+	// A tagged node's owner is the synthetic "tagged-devices" user, so the
+	// owner check can never admit anyone: for those the tailnet ACL is the
+	// policy, and the gate admits everyone the ACL already let through.
 	var selfTags []string
 	if n.st.Self.Tags != nil {
 		selfTags = n.st.Self.Tags.AsSlice()
 	}
-	if len(selfTags) > 0 && !cfg.Public && len(cfg.Allow) == 0 {
-		progressf("warning: node is tagged (%s); a tagged node's owner is the synthetic \"tagged-devices\" user,\nso the default gate admits nobody. Pass --allow <login> or --public to let callers in.", strings.Join(selfTags, ","))
+	if len(selfTags) > 0 {
+		if len(cfg.Tags) == 0 {
+			// --no-tag only stops *requesting* a tag; a key that carries tags
+			// tags the node anyway.
+			progressf("warning: node is tagged (%s) although no tag was requested — the preauth key carries those tags,\nand a key's tags apply to every node registered with it. Use an untagged key for an untagged node.", strings.Join(selfTags, ","))
+		}
+		if taggedOpensGate(selfTags, cfg.Public, cfg.Allow) {
+			cfg.Public = true
+			progressf("node is tagged (%s): the gate admits every caller your tailnet ACL already admits (the ACL is the policy);\npass --allow <login|tag:…> to narrow it.", strings.Join(selfTags, ","))
+		}
 	}
 
-	// 4. Start the proxy, redirect and health servers.
+	// 4. Start the proxy and redirect servers.
 	handler := newGate(cfg.Public, cfg.Allow, n.st.Self.UserID, n.lc.WhoIs).wrap(newReverseProxy(upstream, cfg.UpstreamInsecure))
 
 	rawLn, err := n.srv.Listen("tcp", ":443")
@@ -200,15 +205,18 @@ func runServe(cfg *Config, upstreamRaw string, child []string) int {
 		clean.add(func() { redirSrv.Close() })
 	}
 
-	hsrv, err := startHealthServer(cfg.HealthAddr, state)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "tailgate: %v\n", err)
-		return 1
+	// 5. The single line of stdout, plus a QR code on stderr for scanning from
+	// another device. Keeping the QR off stdout preserves the URL line as a
+	// machine-readable readiness signal; --quiet suppresses the QR with the
+	// rest of the progress output.
+	url := fmt.Sprintf("https://%s/", domain)
+	fmt.Println(url)
+	if !cfg.Quiet {
+		fmt.Fprintln(os.Stderr)
+		if _, err := qrcodes.Fprintln(os.Stderr, qrcodes.FormatAuto, url); err != nil {
+			fmt.Fprintf(os.Stderr, "tailgate: qr: %v\n", err)
+		}
 	}
-	clean.add(func() { hsrv.Close() })
-
-	// 5. The single line of stdout.
-	fmt.Printf("https://%s/\n", domain)
 
 	// 6. Child command or block until signal.
 	if len(child) > 0 {

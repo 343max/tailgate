@@ -28,3 +28,26 @@ func TestLoadAuthKeyValueCommandUsesTrimmedStdout(t *testing.T) {
 		t.Fatalf("key = %q, want %q", key, want)
 	}
 }
+
+func TestEphemeralModePrecedence(t *testing.T) {
+	// config file < env < flag, same as every other setting.
+	cfg := &Config{}
+	applyFileConfig(cfg, map[string][]string{"ephemeral": {"true"}})
+	if !cfg.Ephemeral {
+		t.Fatal("ephemeral=true in the config file did not enable ephemeral mode")
+	}
+
+	t.Setenv("TAILGATE_EPHEMERAL", "false")
+	applyEnv(cfg)
+	if cfg.Ephemeral {
+		t.Fatal("TAILGATE_EPHEMERAL=false did not override the config file")
+	}
+
+	res, err := parseArgs([]string{"8080", "--ephemeral"})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if !res.cfg.Ephemeral {
+		t.Fatal("--ephemeral did not override TAILGATE_EPHEMERAL=false")
+	}
+}

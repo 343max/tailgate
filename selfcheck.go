@@ -16,9 +16,9 @@ import (
 
 // runSelfcheck implements `tailgate selfcheck --name N`: an end-to-end proof
 // that needs no second device. It starts the tunnel exactly as serve would
-// (same node, same cached cert for N) but serves a built-in handler, then
-// starts a second ephemeral node named N-cli and fetches https://<N>/ through
-// it. Only the server node needs a cert; the client node needs none.
+// (same node, same cached cert for N, same identity mode) but serves a built-in
+// handler, then starts a second node named N-cli and fetches https://<N>/
+// through it. Only the server node needs a cert; the client node needs none.
 func runSelfcheck(cfg *Config) int {
 	if err := validateName(cfg.Name); err != nil {
 		fmt.Fprintf(os.Stderr, "tailgate: %v\n\n", err)
@@ -53,7 +53,7 @@ func runSelfcheck(cfg *Config) int {
 	}
 	domain := strings.TrimSuffix(n.st.Self.DNSName, ".")
 	if !strings.HasPrefix(domain, cfg.Name+".") {
-		fmt.Fprintf(os.Stderr, "tailgate: name mismatch: asked for %q, got %q — a stale node is likely holding the name (headscale renames collisions to <name>-1). Find it with:\n  headscale nodes list\nand remove it with:\n  headscale nodes delete -i <id>\n%s\n", cfg.Name, domain, ephemeralKeyHint)
+		fmt.Fprintf(os.Stderr, "tailgate: name mismatch: asked for %q, got %q — another node already holds that name (headscale renames collisions to <name>-1). The key in use is %s; find its row in `headscale preauthkeys list`.\n%s\n", cfg.Name, domain, maskKey(cfg.AuthKey), staleNodeHint(cfg.Ephemeral))
 		return 1
 	}
 	if len(n.st.CertDomains) == 0 || !slices.Contains(n.st.CertDomains, domain) {
@@ -71,6 +71,11 @@ func runSelfcheck(cfg *Config) int {
 	// The server handler is wrapped in the real identity gate, so selfcheck
 	// proves the same policy serve applies: a caller the gate refuses must
 	// fail here too, not silently pass.
+	// Same tag policy as serve: a tagged node's owner is tagged-devices, so the
+	// tailnet ACL is the policy.
+	if n.st.Self.Tags != nil && taggedOpensGate(n.st.Self.Tags.AsSlice(), cfg.Public, cfg.Allow) {
+		cfg.Public = true
+	}
 	gateHandler := newGate(cfg.Public, cfg.Allow, n.st.Self.UserID, n.lc.WhoIs).wrap(selfcheckHandler(n.lc))
 	rawLn, err := n.srv.Listen("tcp", ":443")
 	if err != nil {
@@ -95,13 +100,47 @@ func runSelfcheck(cfg *Config) int {
 	clientCfg.Tags = nil
 	clientCfg.Allow = nil
 	clientCfg.Public = false
+	// The probe node follows the configured mode, because the mode has to match
+	// the preauth key: registering it with --ephemeral against a reusable
+	// non-ephemeral key only *expires* it server-side, so every run would leak
+	// another <name>-cli node and the name would drift to <name>-cli-1. In
+	// persistent mode the probe is therefore one stable node of its own (state
+	// in <state-dir>/<name>-cli), reused by every selfcheck.
 	cn, err := startNode(ctx, &clientCfg, cfg.Verbose, &clean)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tailgate: client node: %v\n", err)
 		return 1
 	}
 
-	// 3. Fetch through the client node: plain http.Client over the tailnet
+	// 3. Wait until the server node is in the probe's netmap. tsnet reports
+	// Running (with an IP) before the first full netmap has been applied, and a
+	// fetch that starts in that window dies with "connect: network is
+	// unreachable" because no route matches yet.
+	if len(n.st.Self.TailscaleIPs) > 0 {
+		want := n.st.Self.TailscaleIPs[0]
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			if st, err := cn.lc.Status(ctx); err == nil {
+				seen := false
+				for _, p := range st.Peer {
+					if slices.Contains(p.TailscaleIPs, want) {
+						seen = true
+						break
+					}
+				}
+				if seen {
+					break
+				}
+			}
+			if time.Now().After(deadline) {
+				fmt.Fprintf(os.Stderr, "tailgate: warning: %s is not in the probe node's netmap after 15s; fetching anyway\n", want)
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+
+	// 4. Fetch through the client node: plain http.Client over the tailnet
 	// dialer, ForceAttemptHTTP2, system roots, real hostname verification.
 	client := cn.srv.HTTPClient()
 	client.Timeout = 30 * time.Second

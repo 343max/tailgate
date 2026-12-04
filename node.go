@@ -22,9 +22,19 @@ type node struct {
 	lc  *local.Client
 }
 
-// startNode creates and brings up the ephemeral tsnet node. The server is
-// registered for cleanup before Up so a failure on any later path still logs
-// the node out (letting headscale reap it).
+// startNode creates and brings up the tsnet node. The server is registered for
+// cleanup before Up so a failure on any later path still shuts it down.
+//
+// By default the node keeps its identity across runs: tsnet's on-disk store in
+// Dir holds the node key, so a restart re-attaches to the same node and the
+// control plane hands back the same name and tailnet IP. That is what makes a
+// second run immediately usable — peers still have the node in their netmap and
+// their resolver cache, instead of resolving a name that was just deleted (or a
+// stale A record pointing at the previous run's dead IP).
+//
+// With cfg.Ephemeral the identity is throwaway instead: an in-memory store (the
+// only kind tsnet allows for ephemeral nodes) and a logout on shutdown, which
+// makes headscale delete the node so the next run's name is free.
 func startNode(ctx context.Context, cfg *Config, verbose bool, clean *cleanupList) (*node, error) {
 	logf := logger.Logf(func(string, ...any) {})
 	if verbose {
@@ -42,7 +52,7 @@ func startNode(ctx context.Context, cfg *Config, verbose bool, clean *cleanupLis
 		Hostname:      cfg.Name,
 		ControlURL:    cfg.Control,
 		AuthKey:       cfg.AuthKey,
-		Ephemeral:     true,
+		Ephemeral:     cfg.Ephemeral,
 		Dir:           filepath.Join(cfg.StateDir, cfg.Name),
 		Logf:          logf,
 		UserLogf:      userLogf,
@@ -50,13 +60,16 @@ func startNode(ctx context.Context, cfg *Config, verbose bool, clean *cleanupLis
 	}
 	clean.add(func() { srv.Close() })
 
-	// tsnet refuses an in-memory store unless the node is Ephemeral, and the
-	// node identity is throwaway anyway.
-	store, err := mem.New(log.Printf, "")
-	if err != nil {
-		return nil, fmt.Errorf("in-memory state store: %w", err)
+	if cfg.Ephemeral {
+		// tsnet refuses an in-memory store unless the node is Ephemeral, and
+		// an ephemeral node's identity is throwaway anyway: keeping it on disk
+		// would only resurrect a node the control plane has already deleted.
+		store, err := mem.New(log.Printf, "")
+		if err != nil {
+			return nil, fmt.Errorf("in-memory state store: %w", err)
+		}
+		srv.Store = store
 	}
-	srv.Store = store
 
 	upCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -71,16 +84,28 @@ func startNode(ctx context.Context, cfg *Config, verbose bool, clean *cleanupLis
 	return &node{srv: srv, st: st, lc: lc}, nil
 }
 
-// ephemeralKeyHint is appended to name-collision errors: a node that stays
-// registered after a clean exit is the signature of a non-ephemeral preauth
-// key. tailgate keeps no node identity (in-memory store), so the key must be
-// ephemeral.
-const ephemeralKeyHint = `  If this happens on the *second* run of a name that the first run released cleanly,
+// staleNodeHint is appended to name-collision errors. What a taken name means
+// depends on the mode: a persistent identity only collides with a node that is
+// genuinely still registered under that name, while an ephemeral node collides
+// with whatever the control plane has not reaped yet — most often a node left
+// behind by a non-ephemeral key.
+func staleNodeHint(ephemeral bool) string {
+	if !ephemeral {
+		return `  tailgate reuses one node identity per name (state dir <state-dir>/<name>), so a
+  collision means a *different* node already owns the name: a leftover from an
+  earlier --ephemeral run, or a second tailgate using the same --name from
+  another --state-dir (e.g. another machine or container).
+  Delete the stale node:
+    headscale nodes list
+    headscale nodes delete -i <id>`
+	}
+	return `  If this happens on the *second* run of a name that the first run released cleanly,
   your preauth key is probably not ephemeral — nodes then stay registered and keep
-  the name. Check with:
+  the name. Check the row for the key printed above:
     headscale preauthkeys list    # Ephemeral must be true
   and mint one with:
     headscale preauthkeys create --user <you> --ephemeral --reusable --expiration 1y`
+}
 
 // annotateUpError surfaces the tag-mismatch failure verbatim plus the hint for
 // minting a correctly-tagged key.

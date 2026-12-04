@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,7 +28,7 @@ func (r *doctorReporter) line(status, check, detail string) {
 }
 
 // runDoctor implements `tailgate doctor [--name N]`: a preflight that checks
-// the control server, auth key, state dir, health addr, and (with --name) a
+// the control server, auth key, state dir, and (with --name) a
 // real one-shot registration. It exits 0 unless something failed.
 func runDoctor(cfg *Config) int {
 	if cfg.Name != "" {
@@ -57,8 +56,13 @@ func runDoctor(cfg *Config) int {
 	// 3. State dir (and the cert cache for --name, if given).
 	r.checkStateDir(cfg.StateDir, cfg.Name)
 
-	// 4. Health addr.
-	r.checkHealthAddr(cfg.HealthAddr)
+	// 4. Identity mode: persistent is the default, and it changes what the
+	// registration check below proves.
+	if cfg.Ephemeral {
+		r.line("ok", "mode", "ephemeral: the node is deleted on exit, so the next run registers a new one (no identity on disk); needs an EPHEMERAL preauth key")
+	} else {
+		r.line("ok", "mode", fmt.Sprintf("persistent: a re-run re-attaches to the same node, name and tailnet IP (state: %s); needs a reusable NON-ephemeral preauth key", filepath.Join(cfg.StateDir, cfg.Name)))
+	}
 
 	// 5+6. Name availability and ACL sanity need a real registration.
 	if cfg.Name != "" && err == nil && r.controlOK {
@@ -145,12 +149,18 @@ func resolveAuthKeyWithSource(cfg *Config) (string, authKeySource, error) {
 		"or authkey_command in the config file")
 }
 
+// maskKey shortens a preauth key to the part `headscale preauthkeys list`
+// prints (it shows hskey-auth-<id>-***), so a doctor line can be matched
+// against that list by eye. Nothing past the id is ever echoed.
 func maskKey(key string) string {
-	const n = 10
-	if len(key) < n {
+	if parts := strings.SplitN(key, "-", 4); len(parts) == 4 && parts[0] == "hskey" {
+		return parts[0] + "-" + parts[1] + "-" + parts[2] + "…"
+	}
+	const n = 12
+	if len(key) <= n {
 		return key
 	}
-	return key[:n]
+	return key[:n] + "…"
 }
 
 func (r *doctorReporter) checkAuthKey(key string, src authKeySource, cfg *Config) {
@@ -161,11 +171,7 @@ func (r *doctorReporter) checkAuthKey(key string, src authKeySource, cfg *Config
 	case strings.HasPrefix(key, "tskey-"):
 		shape = "tskey"
 	}
-	r.line("ok", "auth key", fmt.Sprintf("%s (%s): %s… (len=%d, %s)", src.label, src.category, maskKey(key), len(key), shape))
-
-	if len(cfg.Tags) > 0 {
-		r.line("warn", "auth key", fmt.Sprintf("--tag requested (%s): the key must carry those tags — an untagged key is rejected at registration (create one with: headscale preauthkeys create --tags %s)", strings.Join(cfg.Tags, ","), strings.Join(cfg.Tags, ",")))
-	}
+	r.line("ok", "auth key", fmt.Sprintf("%s (%s): %s (len=%d, %s)", src.label, src.category, maskKey(key), len(key), shape))
 }
 
 func (r *doctorReporter) checkStateDir(stateDir, name string) {
@@ -213,34 +219,6 @@ func (r *doctorReporter) describeCertCache(stateDir, name string) {
 	}
 }
 
-func (r *doctorReporter) checkHealthAddr(addr string) {
-	conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
-	if err != nil {
-		r.line("ok", "health addr", fmt.Sprintf("%s: free", addr))
-		return
-	}
-	conn.Close()
-
-	// Something is bound. It is only a failure when it is not a tailgate.
-	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://" + addr + "/readyz")
-	if err != nil {
-		r.line("FAIL", "health addr", fmt.Sprintf("%s: port busy by a non-tailgate service (GET /readyz: %v)", addr, err))
-		return
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
-	s := strings.TrimSpace(string(body))
-	switch {
-	case resp.StatusCode == http.StatusOK && s == "ok":
-		r.line("ok", "health addr", fmt.Sprintf("%s: a tailgate is serving here (/readyz -> ok)", addr))
-	case resp.StatusCode == http.StatusServiceUnavailable && s == "not ready":
-		r.line("ok", "health addr", fmt.Sprintf("%s: a tailgate is here but not ready (/readyz -> %s)", addr, s))
-	default:
-		r.line("FAIL", "health addr", fmt.Sprintf("%s: port busy by a non-tailgate service (HTTP %d, body %q)", addr, resp.StatusCode, s))
-	}
-}
-
 // checkNode does the real one-shot registration. It intentionally does not
 // fetch a certificate: CertDomains being non-empty proves the control plane is
 // willing to issue one, and an issuance would cost a Let's Encrypt slot.
@@ -268,13 +246,18 @@ func (r *doctorReporter) checkNode(ctx context.Context, cfg *Config) {
 	if n.st.Self.Tags != nil {
 		tags = n.st.Self.Tags.AsSlice()
 	}
-	if len(tags) == 0 {
+	switch {
+	case len(tags) == 0 && len(cfg.Tags) > 0:
+		// The request was ignored: tags are applied by the preauth key, and
+		// this key carries none. An untagged node is owner-gated instead.
+		r.line("warn", "tags", fmt.Sprintf("none (untagged) although %s was requested — tags come from the preauth key and this one carries none; the gate is owner-only for this node", strings.Join(cfg.Tags, ",")))
+	case len(tags) == 0:
 		r.line("ok", "tags", "none (untagged)")
-	} else if len(cfg.Tags) == 0 {
-		// Tags applied without any --tag request come from the preauth key.
+	case len(cfg.Tags) == 0:
+		// Tags applied without any tag request come from the preauth key.
 		r.line("ok", "tags", fmt.Sprintf("%s (from the preauthkey)", strings.Join(tags, ",")))
-	} else {
-		r.line("ok", "tags", fmt.Sprintf("%s (requested with --tag)", strings.Join(tags, ",")))
+	default:
+		r.line("ok", "tags", fmt.Sprintf("%s (requested)", strings.Join(tags, ",")))
 	}
 
 	switch {
@@ -290,51 +273,82 @@ func (r *doctorReporter) checkNode(ctx context.Context, cfg *Config) {
 	// owner is the synthetic "tagged-devices" user, so the default gate
 	// admits nobody.
 	r.line("ok", "acl", "reachability from other devices depends on your tailnet ACL")
-	if len(tags) > 0 && !cfg.Public && len(cfg.Allow) == 0 {
-		r.line("warn", "acl", fmt.Sprintf("node is tagged (%s); the default gate admits nobody — pass --allow <login> or --public", strings.Join(tags, ",")))
+	switch {
+	case cfg.Public:
+		r.line("ok", "gate", "--public: every caller the tailnet ACL admits passes")
+	case taggedOpensGate(tags, cfg.Public, cfg.Allow):
+		r.line("ok", "gate", fmt.Sprintf("node is tagged (%s): every caller the tailnet ACL admits passes (ACL is the policy); narrow it with --allow <login|tag:…>", strings.Join(tags, ",")))
+	case len(cfg.Allow) > 0:
+		r.line("ok", "gate", fmt.Sprintf("owner + %s", strings.Join(cfg.Allow, ",")))
+	default:
+		r.line("ok", "gate", "owner only (untagged node, no --allow/--public)")
 	}
 
-	// 7. Reaping: the node must actually disappear on logout. A non-ephemeral
-	// preauth key leaves it registered, so the next registration gets <name>-1.
+	// 7. Identity across a restart: a persistent node must come back as the
+	// same node with the same tailnet IP (that is what keeps peers' MagicDNS
+	// caches valid), an ephemeral one must be gone so the name is free again.
 	if nameOK {
-		r.checkReaping(ctx, cfg, n)
+		r.checkIdentity(ctx, cfg, n)
 	}
 }
 
-// checkReaping verifies the ephemeral node disappears on logout: it closes the
-// just-registered node, then re-registers the same name and checks the control
-// plane returns the plain name again rather than <name>-1. A <name>-1 means the
-// previous node is still holding the name — the signature of a non-ephemeral
-// preauth key.
-func (r *doctorReporter) checkReaping(ctx context.Context, cfg *Config, n *node) {
+// checkIdentity proves what the configured mode promises, by closing the
+// freshly registered node and registering the same name again:
+//
+//   - persistent (default): the same node comes back — same node ID, same
+//     tailnet IP. That is what keeps a peer's MagicDNS cache and data path
+//     valid across a restart, and what stops a name collision from ever
+//     forming.
+//   - --ephemeral: the node is gone, so the name is free and the next run
+//     registers a new node at the plain name instead of <name>-1.
+func (r *doctorReporter) checkIdentity(ctx context.Context, cfg *Config, n *node) {
+	firstID := n.st.Self.ID
+	firstIPs := ipsString(n.st.Self.TailscaleIPs)
+
 	// Close the first node explicitly (it is also in the outer cleanup list;
-	// Close is idempotent) so headscale reaps it before we re-register.
+	// Close is idempotent) so the control plane settles before we re-register.
 	n.srv.Close()
+	if cfg.Ephemeral {
+		// Let the logout propagate so an ephemeral reap doesn't race the first
+		// re-registration.
+		time.Sleep(500 * time.Millisecond)
+	}
 
-	// Let the logout propagate so an ephemeral reap doesn't race the first
-	// re-registration.
-	time.Sleep(500 * time.Millisecond)
-
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var clean cleanupList
 		n2, err := startNode(ctx, cfg, cfg.Verbose, &clean)
 		if err != nil {
 			clean.run()
 			if time.Now().After(deadline) {
-				r.line("warn", "reaping", fmt.Sprintf("could not re-register %q to confirm reaping: %v", cfg.Name, err))
+				r.line("warn", "identity", fmt.Sprintf("could not re-register %q to confirm the identity mode: %v", cfg.Name, err))
 				return
 			}
 			time.Sleep(250 * time.Millisecond)
 			continue
 		}
 		d2 := strings.TrimSuffix(n2.st.Self.DNSName, ".")
+		id2 := n2.st.Self.ID
+		ips2 := ipsString(n2.st.Self.TailscaleIPs)
 		clean.run()
-		if strings.HasPrefix(d2, cfg.Name+".") {
-			r.line("ok", "reaping", fmt.Sprintf("ephemeral node %s disappears on logout", cfg.Name))
+
+		switch {
+		case !strings.HasPrefix(d2, cfg.Name+"."):
+			// Same in both modes: the name is taken by some other node.
+			r.line("FAIL", "identity", fmt.Sprintf("the name is held by another node: re-registered as %q instead of %s.\n%s", d2, cfg.Name, staleNodeHint(cfg.Ephemeral)))
+			return
+
+		case cfg.Ephemeral:
+			r.line("ok", "identity", fmt.Sprintf("ephemeral as configured: the node is gone after exit, so the next run gets %s back", cfg.Name))
+			return
+
+		case id2 == firstID && ips2 == firstIPs:
+			r.line("ok", "identity", fmt.Sprintf("persistent as configured: same node (%s) and same tailnet IP (%s) after a restart — peers keep their MagicDNS cache and data path", id2, ips2))
+			return
+
+		default:
+			r.line("FAIL", "identity", fmt.Sprintf("persistent mode did not reuse the node: node ID %s -> %s, IP %s -> %s.\n  The state dir is %s; if it was deleted, a fresh node is expected once.\n  If it persists across restarts, the preauth key is probably ephemeral\n  (headscale reaps ephemeral nodes after node.ephemeral.inactivity_timeout).\n  Check its row in `headscale preauthkeys list`: Ephemeral must be false.", firstID, id2, firstIPs, ips2, filepath.Join(cfg.StateDir, cfg.Name)))
 			return
 		}
-		r.line("FAIL", "reaping", fmt.Sprintf("node %q is still holding its name after logout (re-registered as %q).\n%s\n  then delete the stale node:\n    headscale nodes list\n    headscale nodes delete -i <id>", cfg.Name, d2, ephemeralKeyHint))
-		return
 	}
 }
