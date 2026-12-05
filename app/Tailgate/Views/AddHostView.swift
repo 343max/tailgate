@@ -46,7 +46,7 @@ struct AddHostView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             TextField("Upstream", text: $upstream)
                                 .textFieldStyle(.roundedBorder)
-                            Text("A port (5173), host:port (127.0.0.1:5173), or an http(s) URL.")
+                            Text("A port (5173) means localhost:5173; or use host:port or an http(s) URL.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

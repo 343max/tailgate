@@ -42,7 +42,10 @@ func parseUpstream(raw string) (*url.URL, error) {
 	}
 
 	if portString(s) {
-		return url.Parse("http://127.0.0.1:" + s)
+		// A bare port means localhost, not IPv4 loopback: dev servers such as
+		// Vite commonly bind localhost to ::1 only. Go's dialer tries both
+		// loopback families for a hostname.
+		return url.Parse("http://localhost:" + s)
 	}
 
 	if host, port, err := net.SplitHostPort(s); err == nil && host != "" && portString(port) {

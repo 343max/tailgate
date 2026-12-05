@@ -13,7 +13,7 @@ func TestParseUpstream(t *testing.T) {
 		err  bool
 	}{
 		// Accepted forms.
-		{"8080", "http://127.0.0.1:8080", false},
+		{"8080", "http://localhost:8080", false},
 		{"127.0.0.1:8080", "http://127.0.0.1:8080", false},
 		{"localhost:3000", "http://localhost:3000", false},
 		{"http://app:3000", "http://app:3000", false},
