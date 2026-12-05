@@ -175,6 +175,9 @@ struct MenuContent: View {
                 copyToPasteboard(session.status.url ?? model.urlPreview(for: session.name))
             }
             .disabled(session.status.url == nil)
+            Button("Stop Session") {
+                run { try await model.stopSession(session.id) }
+            }
             Divider()
             Text("Upstream: \(session.upstream)")
             Text("Managed by the tailgate CLI")

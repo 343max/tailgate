@@ -368,13 +368,16 @@ func (d *Daemon) handleWatchSession(w http.ResponseWriter, r *http.Request) {
 	if flusher != nil {
 		flusher.Flush()
 	}
-	t := time.NewTicker(15 * time.Second)
+	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-t.C:
+			if !d.mgr.HasSession(id) {
+				return
+			}
 			fmt.Fprint(w, ": ping\n\n")
 			if flusher != nil {
 				flusher.Flush()

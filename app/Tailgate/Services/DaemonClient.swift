@@ -116,6 +116,15 @@ struct DaemonClient: Sendable {
         return response.lines
     }
 
+    func deleteSession(id: String) async throws {
+        let response = try await perform("DELETE", "/v1/sessions/\(escaped(id))", body: nil, timeout: 10)
+        guard (200..<300).contains(response.status) else {
+            let message = (try? TailgateJSON.decoder().decode(APIErrorBody.self, from: response.data))?.error
+                ?? response.bodyString
+            throw DaemonAPIError.http(status: response.status, message: message)
+        }
+    }
+
     func shutdown() async throws {
         _ = try await perform("POST", "/v1/shutdown", body: nil, timeout: 4)
     }

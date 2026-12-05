@@ -529,6 +529,13 @@ func (m *Manager) StopSession(id string) error {
 	return nil
 }
 
+func (m *Manager) HasSession(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.sessions[id]
+	return ok
+}
+
 func (m *Manager) SessionIDs() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()

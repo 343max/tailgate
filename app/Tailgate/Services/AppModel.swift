@@ -473,6 +473,11 @@ final class AppModel {
         apply(status: status, notify: true)
     }
 
+    func stopSession(_ id: String) async throws {
+        try await client.deleteSession(id: id)
+        await refreshNow()
+    }
+
     func removeHost(_ name: String) async throws {
         let status = try await client.removeHost(name: name, forget: false)
         apply(status: status, notify: true)

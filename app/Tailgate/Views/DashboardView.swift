@@ -196,6 +196,13 @@ struct SessionDetailView: View {
                     }
                     Spacer()
                     PhaseBadge(phase: session.status.phase)
+                    Button("Stop Session") {
+                        Task {
+                            do { try await model.stopSession(session.id) }
+                            catch { model.report(error) }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
 
                 if let url = session.status.url, !url.isEmpty {
