@@ -1,0 +1,163 @@
+import SwiftUI
+
+struct AddHostView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var upstream = ""
+    @State private var access = AccessPolicy(mode: .me)
+    @State private var httpRedirect = true
+    @State private var upstreamInsecure = false
+    @State private var showAdvanced = false
+    @State private var isSubmitting = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Add Host")
+                    .font(.title2.weight(.semibold))
+                Text("Publish a local upstream as HTTPS on your tailnet.")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    fieldGroup("Host") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextField("Name", text: $name)
+                                .textFieldStyle(.roundedBorder)
+                                .onChange(of: name) { _, newValue in
+                                    let cleaned = newValue.lowercased()
+                                    if cleaned != newValue {
+                                        name = String(cleaned.prefix(40))
+                                    }
+                                }
+                            Text("Lowercase letters, digits and hyphens. This becomes the MagicDNS name.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextField("Upstream", text: $upstream)
+                                .textFieldStyle(.roundedBorder)
+                            Text("A port (5173), host:port (127.0.0.1:5173), or an http(s) URL.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack(spacing: 6) {
+                            Image(systemName: "link")
+                                .foregroundStyle(.secondary)
+                            Text(model.urlPreview(for: name.isEmpty ? "<name>" : name))
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                            if let note = model.urlPreviewNote {
+                                Text("— \(note)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    fieldGroup("Access") {
+                        AccessEditor(policy: $access, title: "")
+                    }
+
+                    DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Toggle("Redirect HTTP to HTTPS", isOn: $httpRedirect)
+                            Text("Listen on port 80 as well and redirect to the HTTPS URL.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Divider()
+                            Toggle("Allow insecure upstream TLS", isOn: $upstreamInsecure)
+                            Text("Skip certificate verification when the upstream is an https:// URL.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, 8)
+                    }
+                    .padding(12)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(20)
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button {
+                    submit()
+                } label: {
+                    if isSubmitting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Add & Start")
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(!isValid || isSubmitting)
+            }
+            .padding(16)
+        }
+        .frame(width: 580, height: 660)
+    }
+
+    private var isValid: Bool {
+        AppModel.isValidName(name)
+            && !upstream.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && access.isValid
+    }
+
+    @ViewBuilder
+    private func fieldGroup<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.headline)
+            content()
+        }
+        .padding(14)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func submit() {
+        guard isValid else { return }
+        isSubmitting = true
+        error = nil
+        Task { @MainActor in
+            do {
+                try await model.addHost(
+                    name: name,
+                    upstream: upstream,
+                    access: access,
+                    httpRedirect: httpRedirect,
+                    upstreamInsecure: upstreamInsecure
+                )
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+                isSubmitting = false
+            }
+        }
+    }
+}

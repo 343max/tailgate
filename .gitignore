@@ -1,3 +1,5 @@
 /spike/spike
 /tailgate
 .DS_Store
+/app/build/
+/app/Tailgate.xcodeproj/

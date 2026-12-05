@@ -1,31 +1,44 @@
-# tailgate — publish a local upstream as browser-trusted HTTPS on a headscale
-# tailnet.
+# tailgate — publish local upstreams as browser-trusted HTTPS on a tailnet.
 
 GO          ?= go
 CGO_ENABLED ?= 0
 BIN         := tailgate
 PREFIX      ?= $(HOME)/bin
+XCODEGEN    ?= xcodegen
+APP_DIR     ?= $(HOME)/Applications
+APP_BUILD   := app/build
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build install test vet fmt check docker
+.PHONY: help build test vet fmt check app install-app install-cli
 
 help:
 	@echo "tailgate — available targets:"
-	@echo "  make build     compile the binary (go build -o tailgate .)"
-	@echo "  make install   build and install to $(PREFIX)/tailgate (no sudo)"
-	@echo "  make test      run the test suite (go test ./...)"
-	@echo "  make vet       static analysis (go vet ./...)"
-	@echo "  make fmt       check formatting (gofmt -l .); fails if any file is unformatted"
-	@echo "  make check     fmt + vet + test"
-	@echo "  make docker    build the container image (docker build -t tailgate:dev .)"
+	@echo "  make build        compile the CLI/helper (go build -o tailgate ./cmd/tailgate)"
+	@echo "  make app          build Tailgate.app (Go helper + SwiftUI app)"
+	@echo "  make install-app  copy Tailgate.app to $(APP_DIR)"
+	@echo "  make install-cli  symlink $(PREFIX)/tailgate to the app helper"
+	@echo "  make test         run the Go test suite"
+	@echo "  make vet          static analysis (go vet ./...)"
+	@echo "  make fmt          check formatting (gofmt -l .)"
+	@echo "  make check        fmt + vet + test"
 
 build:
-	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -o $(BIN) .
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -o $(BIN) ./cmd/tailgate
 
-install: build
+app: build
+	$(XCODEGEN) generate --spec app/project.yml
+	xcodebuild -project app/Tailgate.xcodeproj -scheme Tailgate -configuration Debug \
+		-derivedDataPath $(APP_BUILD) build
+
+install-app: app
+	mkdir -p "$(APP_DIR)"
+	rm -rf "$(APP_DIR)/Tailgate.app"
+	cp -R "$(APP_BUILD)/Build/Products/Debug/Tailgate.app" "$(APP_DIR)/"
+
+install-cli: install-app
 	mkdir -p "$(PREFIX)"
-	install -m 0755 "$(BIN)" "$(PREFIX)/$(BIN)"
+	ln -sf "$(APP_DIR)/Tailgate.app/Contents/Helpers/tailgate" "$(PREFIX)/tailgate"
 
 test:
 	$(GO) test ./...
@@ -42,6 +55,3 @@ fmt:
 	fi
 
 check: fmt vet test
-
-docker:
-	docker build -t tailgate:dev .
