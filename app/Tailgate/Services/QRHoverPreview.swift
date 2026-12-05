@@ -12,7 +12,7 @@ final class QRHoverPreview {
 
     private init() {}
 
-    func show(urlString: String) {
+    func show(urlString: String, anchor: CGRect? = nil) {
         hide()
 
         let size = NSSize(width: 220, height: 260)
@@ -32,11 +32,26 @@ final class QRHoverPreview {
         panel.contentView = NSHostingView(rootView: QRHoverPreviewView(urlString: urlString))
 
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        var origin = NSPoint(x: mouse.x + 14, y: mouse.y - size.height - 14)
-        if let visible = screen?.visibleFrame {
+        let point = anchor.map { CGPoint(x: $0.midX, y: $0.midY) } ?? mouse
+        let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } ?? NSScreen.main
+        var origin: NSPoint
+        if let anchor, anchor.width > 0, let visible = screen?.visibleFrame {
+            // Bottom-left of the button: align the preview's top-left with the
+            // button's bottom-left, keeping the cursor (which is over the
+            // button) away from the QR.
+            origin = NSPoint(x: anchor.minX, y: anchor.minY - size.height - 8)
+            if origin.y < visible.minY + 8 {
+                // No room below: open above the button instead.
+                origin.y = anchor.maxY + 8
+            }
             origin.x = min(max(visible.minX + 8, origin.x), visible.maxX - size.width - 8)
             origin.y = min(max(visible.minY + 8, origin.y), visible.maxY - size.height - 8)
+        } else {
+            origin = NSPoint(x: mouse.x + 14, y: mouse.y - size.height - 14)
+            if let visible = screen?.visibleFrame {
+                origin.x = min(max(visible.minX + 8, origin.x), visible.maxX - size.width - 8)
+                origin.y = min(max(visible.minY + 8, origin.y), visible.maxY - size.height - 8)
+            }
         }
         panel.setFrame(NSRect(origin: origin, size: size), display: false)
         panel.orderFrontRegardless()
@@ -79,5 +94,28 @@ private struct QRHoverPreviewView: View {
                 .strokeBorder(.separator.opacity(0.5), lineWidth: 1)
         }
         .padding(6)
+    }
+}
+
+
+/// Reports the QR button's screen frame so the hover panel can anchor to it
+/// instead of following the mouse cursor.
+struct QRButtonAnchor: NSViewRepresentable {
+    let onChange: (CGRect) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { report(view) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { report(nsView) }
+    }
+
+    private func report(_ view: NSView) {
+        guard let window = view.window else { return }
+        let rect = view.convert(view.bounds, to: nil)
+        onChange(window.convertToScreen(rect))
     }
 }

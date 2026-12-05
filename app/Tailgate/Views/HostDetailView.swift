@@ -14,6 +14,7 @@ struct HostDetailView: View {
 
     @State private var tab: Tab = .overview
     @State private var qrCopied = false
+    @State private var qrButtonFrame: CGRect = .zero
     @State private var showEdit = false
     @State private var showRemoveConfirmation = false
     @State private var showForgetConfirmation = false
@@ -195,9 +196,14 @@ struct HostDetailView: View {
                     Image(systemName: qrCopied ? "checkmark" : "qrcode")
                 }
                 .accessibilityLabel("Copy QR code for \(url)")
+                .background(QRButtonAnchor { rect in
+                    if qrButtonFrame != rect {
+                        qrButtonFrame = rect
+                    }
+                })
                 .onHover { hovering in
                     if hovering {
-                        QRHoverPreview.shared.show(urlString: url)
+                        QRHoverPreview.shared.show(urlString: url, anchor: qrButtonFrame)
                     } else {
                         QRHoverPreview.shared.hide()
                     }
