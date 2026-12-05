@@ -84,6 +84,9 @@ struct HostDetailView: View {
                 QRCodeSheet(urlString: url)
             }
         }
+        .onDisappear {
+            QRHoverPreview.shared.hide()
+        }
     }
 
     private var tabSelector: some View {
@@ -187,11 +190,19 @@ struct HostDetailView: View {
                 .help("Open URL")
 
                 Button {
+                    QRHoverPreview.shared.hide()
                     showQR = true
                 } label: {
                     Image(systemName: "qrcode")
                 }
                 .help("Show QR code")
+                .onHover { hovering in
+                    if hovering {
+                        QRHoverPreview.shared.show(urlString: url)
+                    } else {
+                        QRHoverPreview.shared.hide()
+                    }
+                }
             }
         }
         .buttonStyle(.borderless)
