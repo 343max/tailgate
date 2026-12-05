@@ -200,7 +200,7 @@ struct HostDetailView: View {
                 } label: {
                     Image(systemName: "qrcode")
                 }
-                .help("Show QR code")
+                .accessibilityLabel("Show QR code")
                 .onHover { hovering in
                     if hovering {
                         QRHoverPreview.shared.show(urlString: url)
