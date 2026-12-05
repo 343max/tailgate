@@ -150,7 +150,7 @@ func (m *Manager) AddHost(h model.Host, start bool) error {
 		// Updating config must not silently change the user's running intent.
 		h.DesiredRunning = existing.DesiredRunning
 		h.CreatedAt = existing.CreatedAt
-		restart = existing.Upstream != h.Upstream
+		restart = existing.Upstream != h.Upstream || existing.HTTPRedirect != h.HTTPRedirect || existing.UpstreamInsecure != h.UpstreamInsecure
 		rt = m.runtimes[h.Name]
 	} else {
 		if _, busy := m.runtimes[h.Name]; busy {

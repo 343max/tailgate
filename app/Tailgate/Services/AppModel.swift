@@ -22,12 +22,14 @@ enum AppModelError: LocalizedError, Sendable {
     case invalidAccess
     case invalidName
     case invalidUpstream
+    case duplicateName(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidAccess: "Add at least one login for the “Specific users” access mode."
         case .invalidName: "Use lowercase letters, digits and hyphens; up to 40 characters."
         case .invalidUpstream: "Enter an upstream port, host:port, or http(s) URL."
+        case .duplicateName(let name): "A host named \(name) already exists."
         }
     }
 }
@@ -449,6 +451,54 @@ final class AppModel {
             didRequestNotificationAuth = true
             await NotificationController.shared.requestAuthorizationIfNeeded()
         }
+    }
+
+    func updateHost(originalName: String, name: String, upstream: String,
+                    access: AccessPolicy, httpRedirect: Bool, upstreamInsecure: Bool) async throws {
+        let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard Self.isValidName(cleanedName) else { throw AppModelError.invalidName }
+        let cleanedUpstream = upstream.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedUpstream.isEmpty else { throw AppModelError.invalidUpstream }
+        let policy = access.normalized()
+        guard policy.isValid else { throw AppModelError.invalidAccess }
+
+        let existing = host(named: originalName)
+        let wasDesiredRunning = existing?.host.desiredRunning ?? false
+
+        if cleanedName != originalName, host(named: cleanedName) != nil {
+            throw AppModelError.duplicateName(cleanedName)
+        }
+
+        if cleanedName == originalName {
+            try await client.addHost(AddHostRequest(
+                name: cleanedName,
+                upstream: cleanedUpstream,
+                access: policy,
+                httpRedirect: httpRedirect,
+                upstreamInsecure: upstreamInsecure,
+                start: false
+            ))
+            await refreshNow()
+            notice = "Updated \(cleanedName)."
+            return
+        }
+
+        // Add the new name first so a failure leaves the old host intact.
+        try await client.addHost(AddHostRequest(
+            name: cleanedName,
+            upstream: cleanedUpstream,
+            access: policy,
+            httpRedirect: httpRedirect,
+            upstreamInsecure: upstreamInsecure,
+            start: false
+        ))
+        try await client.removeHost(name: originalName, forget: false)
+        if wasDesiredRunning {
+            _ = try await client.startHost(name: cleanedName, wait: false)
+        }
+        selection = .host(cleanedName)
+        await refreshNow()
+        notice = "Renamed \(originalName) to \(cleanedName)."
     }
 
     func startHost(_ name: String) async throws {

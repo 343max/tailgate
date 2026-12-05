@@ -5,20 +5,34 @@ struct AddHostView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
-    @State private var name = ""
-    @State private var upstream = ""
-    @State private var access = AccessPolicy(mode: .me)
-    @State private var httpRedirect = true
-    @State private var upstreamInsecure = false
+    let editingHost: HostView?
+
+    @State private var name: String
+    @State private var upstream: String
+    @State private var access: AccessPolicy
+    @State private var httpRedirect: Bool
+    @State private var upstreamInsecure: Bool
     @State private var isSubmitting = false
     @State private var error: String?
+
+    init(host: HostView? = nil) {
+        editingHost = host
+        _name = State(initialValue: host?.host.name ?? "")
+        _upstream = State(initialValue: host?.host.upstream ?? "")
+        _access = State(initialValue: host?.host.access ?? AccessPolicy(mode: .me))
+        _httpRedirect = State(initialValue: host?.host.httpRedirect ?? true)
+        _upstreamInsecure = State(initialValue: host?.host.upstreamInsecure ?? false)
+    }
+
+    private var isEditing: Bool { editingHost != nil }
+    private var nameChanged: Bool { isEditing && name != editingHost?.host.name }
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Add Host")
+                Text(isEditing ? "Edit Host" : "Add Host")
                     .font(.title2.weight(.semibold))
-                Text("Publish a local upstream as HTTPS on your tailnet.")
+                Text(isEditing ? "Update this host. Changes to a running host restart it." : "Publish a local upstream as HTTPS on your tailnet.")
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -41,6 +55,12 @@ struct AddHostView: View {
                             Text("Lowercase letters, digits and hyphens. This becomes the MagicDNS name.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            if nameChanged {
+                                Label("Renaming creates a new node and URL. The old node stays registered.", systemImage: "exclamationmark.triangle")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
@@ -114,7 +134,7 @@ struct AddHostView: View {
                     if isSubmitting {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text("Add & Start")
+                        Text(isEditing ? "Save Changes" : "Add & Start")
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -157,13 +177,24 @@ struct AddHostView: View {
         error = nil
         Task { @MainActor in
             do {
-                try await model.addHost(
-                    name: name,
-                    upstream: upstream,
-                    access: access,
-                    httpRedirect: httpRedirect,
-                    upstreamInsecure: upstreamInsecure
-                )
+                if let editingHost {
+                    try await model.updateHost(
+                        originalName: editingHost.host.name,
+                        name: name,
+                        upstream: upstream,
+                        access: access,
+                        httpRedirect: httpRedirect,
+                        upstreamInsecure: upstreamInsecure
+                    )
+                } else {
+                    try await model.addHost(
+                        name: name,
+                        upstream: upstream,
+                        access: access,
+                        httpRedirect: httpRedirect,
+                        upstreamInsecure: upstreamInsecure
+                    )
+                }
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

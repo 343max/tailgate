@@ -14,6 +14,7 @@ struct HostDetailView: View {
 
     @State private var tab: Tab = .overview
     @State private var showQR = false
+    @State private var showEdit = false
     @State private var showRemoveConfirmation = false
     @State private var showForgetConfirmation = false
     @State private var accessDraft = AccessPolicy()
@@ -83,6 +84,10 @@ struct HostDetailView: View {
             if let url = hostView.status.url {
                 QRCodeSheet(urlString: url)
             }
+        }
+        .sheet(isPresented: $showEdit) {
+            AddHostView(host: hostView)
+                .environment(model)
         }
         .onDisappear {
             QRHoverPreview.shared.hide()
@@ -232,6 +237,13 @@ struct HostDetailView: View {
                 }
                 .disabled(working || hostView.phase.isBusy)
             }
+
+            Button {
+                showEdit = true
+            } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .disabled(working)
 
             Menu {
                 Button("Remove Host…", role: .destructive) {
