@@ -380,15 +380,15 @@ final class AppModel {
         let newSessionIDs = Set(newSessions.map(\.id))
         for session in newSessions where !oldSessionIDs.contains(session.id) {
             NotificationController.shared.post(
-                title: "CLI session started",
+                title: "Ephemeral CLI session started",
                 body: "\(session.name) is live at \(session.status.url ?? session.name).",
                 route: .host(session.name)
             )
         }
         for id in oldSessionIDs.subtracting(newSessionIDs) {
-            let name = oldSessions.first { $0.id == id }?.name ?? "A CLI session"
+            let name = oldSessions.first { $0.id == id }?.name ?? "An ephemeral CLI session"
             NotificationController.shared.post(
-                title: "CLI session ended",
+                title: "Ephemeral CLI session ended",
                 body: "\(name) is no longer published.",
                 route: .dashboard
             )
@@ -578,7 +578,7 @@ final class AppModel {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Quit Tailgate?"
-        alert.informativeText = "This stops \(runningCount) host\(runningCount == 1 ? "" : "s") and any CLI sessions. They will be restored next time."
+        alert.informativeText = "This stops \(runningCount) host\(runningCount == 1 ? "" : "s") and any ephemeral CLI sessions. They will be restored next time."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Quit Tailgate")
         alert.addButton(withTitle: "Cancel")

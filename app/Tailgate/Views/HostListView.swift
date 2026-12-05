@@ -40,7 +40,7 @@ struct HostListView: View {
                             Image(systemName: "chevron.right")
                                 .font(.caption2)
                                 .rotationEffect(.degrees(sessionsExpanded ? 90 : 0))
-                            Text("CLI sessions")
+                            Text("Ephemeral CLI sessions")
                             Spacer()
                             Text("\(model.activeSessions.count)")
                                 .foregroundStyle(.secondary)

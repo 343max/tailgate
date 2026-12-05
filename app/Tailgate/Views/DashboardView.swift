@@ -75,7 +75,7 @@ struct DashboardView: View {
                 ContentUnavailableView(
                     "Select a host",
                     systemImage: "sidebar.left",
-                    description: Text("Choose a saved host or CLI session in the sidebar.")
+                    description: Text("Choose a saved host or ephemeral CLI session in the sidebar.")
                 )
             }
         }

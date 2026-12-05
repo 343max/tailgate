@@ -70,7 +70,7 @@ struct MenuContent: View {
 
             if !model.activeSessions.isEmpty {
                 Divider()
-                Text("CLI sessions")
+                Text("Ephemeral CLI sessions")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 ForEach(model.activeSessions) { session in
@@ -119,7 +119,7 @@ struct MenuContent: View {
         let hosts = "\(n) host\(n == 1 ? "" : "s") running"
         if model.activeSessions.isEmpty { return hosts }
         let s = model.activeSessions.count
-        return "\(hosts) · \(s) CLI session\(s == 1 ? "" : "s")"
+        return "\(hosts) · \(s) ephemeral CLI session\(s == 1 ? "" : "s")"
     }
 
     @ViewBuilder
