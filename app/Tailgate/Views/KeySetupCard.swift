@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+private enum KeyProvider: String, CaseIterable, Identifiable {
+    case tailscale
+    case headscale
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .tailscale: "Tailscale"
+        case .headscale: "Self-hosted headscale"
+        }
+    }
+}
+
 struct KeySetupCard: View {
     @Environment(AppModel.self) private var model
     var onSaved: (() -> Void)?
@@ -11,7 +24,8 @@ struct KeySetupCard: View {
     @State private var saving = false
     @State private var error: String?
     @State private var showRemoveConfirmation = false
-    @State private var showHowTo = false
+    @State private var showHowTo = true
+    @State private var provider: KeyProvider = .tailscale
 
     private var showForm: Bool {
         !model.keyPresent || editing
@@ -44,6 +58,17 @@ struct KeySetupCard: View {
         .onAppear {
             if controlURLInput.isEmpty, model.tailnet.provider == "headscale" {
                 controlURLInput = model.tailnet.controlURL
+            }
+            if model.tailnet.provider == "headscale" {
+                provider = .headscale
+            }
+        }
+        .onChange(of: keyInput) { _, newValue in
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("hskey-") {
+                provider = .headscale
+            } else if trimmed.hasPrefix("tskey-auth-") {
+                provider = .tailscale
             }
         }
         .alert("Remove auth key?", isPresented: $showRemoveConfirmation) {
@@ -170,30 +195,37 @@ struct KeySetupCard: View {
     @ViewBuilder
     private var howTo: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Tailscale")
-                    .font(.callout.weight(.semibold))
-                Text("1. Open the Tailscale admin console → Settings → Keys.")
-                Text("2. Generate an auth key with **Reusable on**, **Ephemeral off**, and **Tags none**.")
-                Text("3. Copy the key beginning with `tskey-auth-…` and paste it here.")
+            Picker("Provider", selection: $provider) {
+                ForEach(KeyProvider.allCases) { provider in
+                    Text(provider.title).tag(provider)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
-            Divider()
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("headscale")
-                    .font(.callout.weight(.semibold))
-                Text("Create a reusable, non-ephemeral key for your user:")
-                Text("headscale auth keys create <user>")
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                Text("Older headscale versions:")
-                    .foregroundStyle(.secondary)
-                Text("headscale preauthkeys create --reusable --expiration 1y --user <user>")
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                Text("Do not add tags. Paste the `hskey-…` key here and enter your control server URL.")
-                    .foregroundStyle(.secondary)
+            switch provider {
+            case .tailscale:
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("1. Open the Tailscale admin console → Settings → Keys.")
+                    Text("2. Generate an auth key with **Reusable on**, **Ephemeral off**, and **Tags none**.")
+                    Text("3. Copy the key beginning with `tskey-auth-…` and paste it here.")
+                    Text("Leave the control server URL empty for Tailscale.")
+                        .foregroundStyle(.secondary)
+                }
+            case .headscale:
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Create a reusable, non-ephemeral key for your user:")
+                    Text("headscale auth keys create <user>")
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Text("Older headscale versions:")
+                        .foregroundStyle(.secondary)
+                    Text("headscale preauthkeys create --reusable --expiration 1y --user <user>")
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                    Text("Do not add tags. Paste the `hskey-…` key here and enter your control server URL above.")
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Text("Use a personal reusable auth key — not an OAuth client secret or API token.")
