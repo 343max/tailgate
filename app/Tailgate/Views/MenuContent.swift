@@ -89,18 +89,6 @@ struct MenuContent: View {
 
             Divider()
 
-            Button("Start All") {
-                run { try await model.startAll() }
-            }
-            .disabled(model.hosts.isEmpty || !model.daemonState.isReady)
-
-            Button("Stop All") {
-                run { try await model.stopAll() }
-            }
-            .disabled(model.hosts.isEmpty || !model.daemonState.isReady)
-
-            Divider()
-
             Button("Quit Tailgate") {
                 model.confirmQuit()
             }

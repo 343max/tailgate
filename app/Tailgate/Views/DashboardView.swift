@@ -22,22 +22,6 @@ struct DashboardView: View {
                 }
                 .help("Add a saved host")
 
-                Button {
-                    perform { try await model.startAll() }
-                } label: {
-                    Label("Start All", systemImage: "play.fill")
-                }
-                .disabled(model.hosts.isEmpty || !model.daemonState.isReady)
-                .help("Start every saved host")
-
-                Button {
-                    perform { try await model.stopAll() }
-                } label: {
-                    Label("Stop All", systemImage: "stop.fill")
-                }
-                .disabled(model.hosts.isEmpty || !model.daemonState.isReady)
-                .help("Stop every saved host and clear desired state")
-
                 DaemonStatusView()
             }
         }
