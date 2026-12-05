@@ -35,7 +35,7 @@ make install-app    # copy to ~/Applications/Tailgate.app
 make install-cli    # symlink ~/bin/tailgate -> the app's helper
 ```
 
-`~/bin` must be on your `PATH`. The CLI is not a separate binary; it is the helper inside the app bundle. If you move the app, re-run `make install-cli`.
+`~/bin` must be on your `PATH`. The CLI is not a separate binary; it is the helper inside the app bundle. If you move the app, re-run `make install-cli` or the command shown in **Settings › Command-line tool**.
 
 For Go-only development, `make build` produces `./tailgate`.
 

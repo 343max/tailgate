@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var launchAtLogin = false
     @State private var launchError: String?
     @State private var showKeychainHelp = false
+    @State private var cliCommandCopied = false
 
     private var appVersion: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
@@ -26,6 +27,36 @@ struct SettingsView: View {
 
                 section("Tailnet profile") {
                     profile
+                }
+
+                section("Command-line tool") {
+                    Text("To use the tailgate CLI, cd into a folder that is in your $PATH and run:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 8) {
+                        Text(CLIInstallCommand.make(helperPath: CLIInstallCommand.helperPath()))
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                        Spacer(minLength: 8)
+                        Button {
+                            copyCLIInstallCommand()
+                        } label: {
+                            Image(systemName: cliCommandCopied ? "checkmark" : "doc.on.doc")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(cliCommandCopied ? "Copied" : "Copy command")
+                    }
+                    .padding(10)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+
+                    if CLIInstallCommand.isTranslocated() {
+                        Label("Move Tailgate.app to /Applications before running this. The current path is temporary and the link would stop working.", systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 section("General") {
@@ -267,6 +298,17 @@ struct SettingsView: View {
             NSWorkspace.shared.activateFileViewerSelecting([log])
         } else {
             NSWorkspace.shared.open(DaemonPaths.baseDirectory)
+        }
+    }
+
+    private func copyCLIInstallCommand() {
+        let command = CLIInstallCommand.make(helperPath: CLIInstallCommand.helperPath())
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+        cliCommandCopied = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            cliCommandCopied = false
         }
     }
 

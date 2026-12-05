@@ -118,3 +118,35 @@ final class QRCodeTests: XCTestCase {
         XCTAssertFalse(png.isEmpty)
     }
 }
+
+final class CLIInstallCommandTests: XCTestCase {
+    func testCommandLinksIntoCurrentDirectory() {
+        XCTAssertEqual(
+            CLIInstallCommand.make(helperPath: "/Applications/Tailgate.app/Contents/Helpers/tailgate"),
+            "ln -s '/Applications/Tailgate.app/Contents/Helpers/tailgate' ."
+        )
+    }
+
+    func testHelperPathInsideBundle() {
+        XCTAssertEqual(
+            CLIInstallCommand.helperPath(in: URL(fileURLWithPath: "/Users/max/Applications/Tailgate.app")),
+            "/Users/max/Applications/Tailgate.app/Contents/Helpers/tailgate"
+        )
+    }
+
+    func testShellQuotingHandlesSpacesAndSingleQuotes() {
+        XCTAssertEqual(
+            CLIInstallCommand.make(helperPath: "/Users/max/My Apps/Tailgate's.app/tailgate"),
+            #"ln -s '/Users/max/My Apps/Tailgate'\''s.app/tailgate' ."#
+        )
+    }
+
+    func testTranslocationDetection() {
+        XCTAssertTrue(
+            CLIInstallCommand.isTranslocated(
+                bundlePath: "/private/var/folders/xy/AppTranslocation/ABC-123/d/Tailgate.app"
+            )
+        )
+        XCTAssertFalse(CLIInstallCommand.isTranslocated(bundlePath: "/Applications/Tailgate.app"))
+    }
+}
