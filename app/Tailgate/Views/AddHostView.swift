@@ -9,7 +9,6 @@ struct AddHostView: View {
     @State private var access = AccessPolicy(mode: .me)
     @State private var httpRedirect = true
     @State private var upstreamInsecure = false
-    @State private var showAdvanced = false
     @State private var isSubmitting = false
     @State private var error: String?
 
@@ -69,7 +68,7 @@ struct AddHostView: View {
                         AccessEditor(policy: $access, title: "")
                     }
 
-                    DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                    fieldGroup("Advanced") {
                         VStack(alignment: .leading, spacing: 10) {
                             Toggle("Redirect HTTP to HTTPS", isOn: $httpRedirect)
                             Text("Listen on port 80 as well and redirect to the HTTPS URL.")
@@ -81,10 +80,7 @@ struct AddHostView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.top, 8)
                     }
-                    .padding(12)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
 
                     if let error {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
