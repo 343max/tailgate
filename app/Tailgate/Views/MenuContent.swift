@@ -135,7 +135,7 @@ struct MenuContent: View {
             .disabled(hostView.status.url == nil)
             Button("QR Code") {
                 if let url = hostView.status.url {
-                    QRCodeQuickLook.open(urlString: url)
+                    QRCodePreview.shared.show(urlString: url)
                 }
             }
             .disabled(hostView.status.url == nil)
