@@ -13,9 +13,6 @@ struct DashboardView: View {
             detailPane
         }
         .frame(minWidth: 900, minHeight: 600)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            banners
-        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -64,6 +61,16 @@ struct DashboardView: View {
 
     @ViewBuilder
     private var detailPane: some View {
+        VStack(spacing: 0) {
+            if let actionError = model.actionError {
+                inlineError(actionError)
+            }
+            detailContent
+        }
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
         switch model.selection {
         case .host(let name):
             if model.host(named: name) != nil {
@@ -98,115 +105,24 @@ struct DashboardView: View {
         )
     }
 
-    @ViewBuilder
-    private var banners: some View {
-        if let message = model.daemonUnavailableMessage {
-            banner(
-                icon: "exclamationmark.octagon.fill",
-                title: "Daemon unavailable",
-                message: message,
-                tint: .red
-            ) {
-                Button("Restart") {
-                    Task { await model.restartDaemon() }
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        } else if case .starting = model.daemonState {
-            banner(
-                icon: "hourglass",
-                title: "Starting daemon…",
-                message: "Connecting to the Tailgate daemon.",
-                tint: .secondary,
-                actions: { EmptyView() }
-            )
-        }
-
-        if let bannerMessage = model.banner {
-            banner(
-                icon: "exclamationmark.triangle.fill",
-                title: "Daemon message",
-                message: bannerMessage,
-                tint: .orange
-            ) {
-                Button("Dismiss") { model.banner = nil }
-            }
-        }
-
-        if let actionError = model.actionError {
-            banner(
-                icon: "exclamationmark.triangle.fill",
-                title: "Action failed",
-                message: actionError,
-                tint: .red
-            ) {
-                Button("Dismiss") { model.actionError = nil }
-            }
-        }
-
-        if let notice = model.notice {
-            banner(
-                icon: "checkmark.circle.fill",
-                title: "Done",
-                message: notice,
-                tint: .green
-            ) {
-                Button("Dismiss") { model.notice = nil }
-            }
-        }
-
-        if model.keyNeedsVerification {
-            banner(
-                icon: "key.horizontal.fill",
-                title: "Auth key not verified",
-                message: "Format looks fine — not verified yet. Verification happens on the first host registration.",
-                tint: .orange
-            ) {
-                Button("Key Settings") {
-                    NSApp.setActivationPolicy(.regular)
-                    NotificationCenter.default.post(name: .tailgateOpenSettings, object: nil)
-                }
-            }
-        }
-
-        if !model.warnings.isEmpty {
-            banner(
-                icon: "exclamationmark.circle",
-                title: "Warnings",
-                message: model.warnings.joined(separator: "\n"),
-                tint: .orange
-            ) {
-                EmptyView()
-            }
-        }
-    }
-
-    private func banner<Actions: View>(
-        icon: String,
-        title: String,
-        message: String,
-        tint: Color,
-        @ViewBuilder actions: () -> Actions
-    ) -> some View {
+    private func inlineError(_ message: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout.weight(.semibold))
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
             Spacer(minLength: 12)
-            actions()
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            Button("Dismiss") {
+                model.actionError = nil
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background(.red.opacity(0.08))
         .overlay(alignment: .bottom) { Divider() }
     }
 
