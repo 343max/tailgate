@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 @main
@@ -26,7 +25,6 @@ struct TailgateApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") {
-                    NSApp.setActivationPolicy(.regular)
                     NotificationCenter.default.post(name: .tailgateOpenSettings, object: nil)
                 }
                 .keyboardShortcut(",", modifiers: .command)

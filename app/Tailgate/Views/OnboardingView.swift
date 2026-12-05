@@ -84,7 +84,6 @@ struct OnboardingView: View {
         }
         .frame(width: 640, height: 700)
         .onAppear {
-            NSApp.setActivationPolicy(.regular)
             NSApp.activate()
         }
     }

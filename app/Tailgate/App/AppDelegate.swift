@@ -14,13 +14,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        AppModel.shared.start()
-        NotificationCenter.default.addObserver(
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+            center.addObserver(
+                self,
+                selector: #selector(appWindowDidBecomeActive(_:)),
+                name: name,
+                object: nil
+            )
+        }
+        center.addObserver(
             self,
             selector: #selector(windowWillClose(_:)),
             name: NSWindow.willCloseNotification,
             object: nil
         )
+
+        AppModel.shared.start()
+        updateActivationPolicy()
     }
 
     private func activateExistingInstanceIfNeeded() -> Bool {
@@ -70,12 +81,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func activateRegular() {
-        NSApp.setActivationPolicy(.regular)
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
         NSApp.activate()
     }
 
+    @objc private func appWindowDidBecomeActive(_ note: Notification) {
+        guard let window = note.object as? NSWindow, isAppWindow(window) else { return }
+        activateRegular()
+    }
+
     @objc private func windowWillClose(_ note: Notification) {
-        guard let window = note.object as? NSWindow, isRelevantWindow(window) else { return }
+        guard note.object is NSWindow else { return }
+        // Wait for the closing window to leave the screen before deciding
+        // whether any app window remains.
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
             self?.updateActivationPolicy()
@@ -83,17 +103,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateActivationPolicy() {
-        let hasRelevantWindow = NSApp.windows.contains { window in
-            window.isVisible && isRelevantWindow(window)
-        }
-        if !hasRelevantWindow {
+        guard !isTerminating else { return }
+        if NSApp.windows.contains(where: isAppWindow) {
+            if NSApp.activationPolicy() != .regular {
+                NSApp.setActivationPolicy(.regular)
+            }
+        } else if NSApp.activationPolicy() != .accessory {
             NSApp.setActivationPolicy(.accessory)
         }
     }
 
-    private func isRelevantWindow(_ window: NSWindow) -> Bool {
-        let identifier = window.identifier?.rawValue ?? ""
-        if identifier == "dashboard" || identifier == "settings" { return true }
-        return window.title == "Tailgate" || window.title == "Settings"
+    /// Only real app windows count towards the activation policy. The menu bar
+    /// extra, hover previews, Quick Look panels and similar utility windows
+    /// cannot become main and must not bring back the Dock icon.
+    private func isAppWindow(_ window: NSWindow) -> Bool {
+        guard !(window is NSPanel) else { return false }
+        // A miniaturized window reports neither `isVisible` nor `canBecomeMain`
+        // but is still open, so the Dock icon has to stay.
+        return window.isMiniaturized || (window.isVisible && window.canBecomeMain)
     }
 }

@@ -64,7 +64,6 @@ struct HostListView: View {
             Divider()
             if !model.keyPresent {
                 Button {
-                    NSApp.setActivationPolicy(.regular)
                     model.showKeySetupAgain()
                     NotificationCenter.default.post(name: .tailgateOpenDashboard, object: nil)
                 } label: {
