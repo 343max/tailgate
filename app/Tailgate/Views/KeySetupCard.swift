@@ -49,11 +49,29 @@ struct KeySetupCard: View {
                 configured
             }
 
-            DisclosureGroup("How to create this key", isExpanded: $showHowTo) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    showHowTo.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: showHowTo ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text("How to create this key")
+                        .font(.callout.weight(.medium))
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("How to create this key")
+            .accessibilityValue(showHowTo ? "expanded" : "collapsed")
+
+            if showHowTo {
                 howTo
                     .padding(.top, 8)
             }
-            .font(.callout)
         }
         .onAppear {
             if controlURLInput.isEmpty, model.tailnet.provider == "headscale" {
