@@ -132,13 +132,6 @@ struct HostDetailView: View {
                         Label(hostView.host.access.mode.shortTitle, systemImage: hostView.host.access.mode.symbol)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        if hostView.host.desiredRunning {
-                            Text("·")
-                                .foregroundStyle(.tertiary)
-                            Text("Should be running")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
                     }
                 }
                 Spacer()
