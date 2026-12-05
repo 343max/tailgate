@@ -189,7 +189,7 @@ struct KeySetupCard: View {
                     .textSelection(.enabled)
                 Text("Older headscale versions:")
                     .foregroundStyle(.secondary)
-                Text("headscale preauthkeys create --user <user> --reusable --expiration 1y")
+                Text("headscale preauthkeys create --reusable --expiration 1y --user <user>")
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
                 Text("Do not add tags. Paste the `hskey-…` key here and enter your control server URL.")

@@ -66,7 +66,7 @@ For Go-only development, `make build` produces `./tailgate`.
 headscale auth keys create <user>
 
 # older headscale
-headscale preauthkeys create --user <user> --reusable --expiration 1y
+headscale preauthkeys create --reusable --expiration 1y --user <user>
 ```
 
 No `--tags`, not `--ephemeral`. Copy the `hskey-…` value and enter the headscale URL in Tailgate.

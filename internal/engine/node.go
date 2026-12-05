@@ -105,7 +105,7 @@ func staleNodeHint(ephemeral bool) string {
   the name. Check the row for the key printed above:
     headscale preauthkeys list    # Ephemeral must be true
   and mint one with:
-    headscale preauthkeys create --user <you> --ephemeral --reusable --expiration 1y`
+    headscale preauthkeys create --ephemeral --reusable --expiration 1y --user <you>`
 }
 
 // annotateUpError surfaces the tag-mismatch failure verbatim plus the hint for
