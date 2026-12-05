@@ -54,7 +54,7 @@ private struct QRHoverPreviewView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            if let image = QRCodeSheet.qrImage(for: urlString) {
+            if let image = QRCodeImage.image(for: urlString) {
                 Image(nsImage: image)
                     .interpolation(.none)
                     .resizable()

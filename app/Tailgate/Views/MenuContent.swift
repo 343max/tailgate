@@ -7,7 +7,7 @@ struct MenuBarLabel: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Image(systemName: "door.left.hand.open")
+        Image("MenuBarIcon")
             .renderingMode(.template)
             .overlay(alignment: .bottomTrailing) {
                 Circle()

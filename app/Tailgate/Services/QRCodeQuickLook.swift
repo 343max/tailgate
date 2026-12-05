@@ -8,7 +8,7 @@ enum QRCodeQuickLook {
     }
 
     static func open(urlString: String) {
-        guard let image = QRCodeSheet.qrImage(for: urlString),
+        guard let image = QRCodeImage.image(for: urlString),
               let tiff = image.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff),
               let png = bitmap.representation(using: .png, properties: [:]) else {

@@ -13,7 +13,7 @@ struct HostDetailView: View {
     let name: String
 
     @State private var tab: Tab = .overview
-    @State private var showQR = false
+    @State private var qrCopied = false
     @State private var showEdit = false
     @State private var showRemoveConfirmation = false
     @State private var showForgetConfirmation = false
@@ -80,11 +80,6 @@ struct HostDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(isPresented: $showQR) {
-            if let url = hostView.status.url {
-                QRCodeSheet(urlString: url)
-            }
-        }
         .sheet(isPresented: $showEdit) {
             AddHostView(host: hostView)
                 .environment(model)
@@ -195,12 +190,11 @@ struct HostDetailView: View {
                 .help("Open URL")
 
                 Button {
-                    QRHoverPreview.shared.hide()
-                    showQR = true
+                    copyQRCode(url)
                 } label: {
-                    Image(systemName: "qrcode")
+                    Image(systemName: qrCopied ? "checkmark" : "qrcode")
                 }
-                .accessibilityLabel("Show QR code")
+                .accessibilityLabel("Copy QR code for \(url)")
                 .onHover { hovering in
                     if hovering {
                         QRHoverPreview.shared.show(urlString: url)
@@ -362,6 +356,26 @@ struct HostDetailView: View {
         }
     }
 
+    private func copyQRCode(_ urlString: String) {
+        guard let image = QRCodeImage.image(for: urlString) else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if let tiff = image.tiffRepresentation,
+           let bitmap = NSBitmapImageRep(data: tiff),
+           let png = bitmap.representation(using: .png, properties: [:]) {
+            pasteboard.setData(png, forType: .png)
+        } else if let tiff = image.tiffRepresentation {
+            pasteboard.setData(tiff, forType: .tiff)
+        } else {
+            return
+        }
+        qrCopied = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            qrCopied = false
+        }
+    }
+
     private func copyToPasteboard(_ string: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(string, forType: .string)
@@ -377,55 +391,5 @@ struct HostDetailView: View {
                 model.report(error)
             }
         }
-    }
-}
-
-struct QRCodeSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let urlString: String
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Text("Open on another device")
-                .font(.title3.weight(.semibold))
-            Text(urlString)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .multilineTextAlignment(.center)
-            if let image = Self.qrImage(for: urlString) {
-                Image(nsImage: image)
-                    .interpolation(.none)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 260, height: 260)
-                    .padding(12)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 12))
-            } else {
-                Text("Could not generate a QR code.")
-                    .foregroundStyle(.secondary)
-            }
-            HStack {
-                Button("Copy URL") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(urlString, forType: .string)
-                }
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(24)
-        .frame(width: 360)
-    }
-
-    static func qrImage(for string: String) -> NSImage? {
-        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
-        filter.setValue(Data(string.utf8), forKey: "inputMessage")
-        filter.setValue("M", forKey: "inputCorrectionLevel")
-        guard let output = filter.outputImage else { return nil }
-        let transformed = output.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
-        let rep = NSCIImageRep(ciImage: transformed)
-        let image = NSImage(size: rep.size)
-        image.addRepresentation(rep)
-        return image
     }
 }

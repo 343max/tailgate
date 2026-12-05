@@ -110,7 +110,7 @@ final class DateParsingTests: XCTestCase {
 final class QRCodeTests: XCTestCase {
     func testQRImageRendersToPNGForClipboard() throws {
         let image = try XCTUnwrap(
-            QRCodeSheet.qrImage(for: "https://karaoke.ts.43v.de/")
+            QRCodeImage.image(for: "https://karaoke.ts.43v.de/")
         )
         let tiff = try XCTUnwrap(image.tiffRepresentation)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: tiff))
