@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct AddHostView: View {
@@ -61,6 +62,15 @@ struct AddHostView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                            Spacer(minLength: 8)
+                            Button {
+                                copyURLPreview()
+                            } label: {
+                                Image(systemName: "doc.on.doc")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(!AppModel.isValidName(name))
+                            .help("Copy URL")
                         }
                     }
 
@@ -134,6 +144,11 @@ struct AddHostView: View {
         }
         .padding(14)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func copyURLPreview() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(model.urlPreview(for: name), forType: .string)
     }
 
     private func submit() {
