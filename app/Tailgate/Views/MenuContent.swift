@@ -133,6 +133,12 @@ struct MenuContent: View {
                 copyToPasteboard(hostView.status.url ?? model.urlPreview(for: hostView.host.name))
             }
             .disabled(hostView.status.url == nil)
+            Button("QR Code") {
+                if let url = hostView.status.url {
+                    QRCodeQuickLook.open(urlString: url)
+                }
+            }
+            .disabled(hostView.status.url == nil)
             Divider()
             Button(hostView.isRunning ? "Stop" : "Start") {
                 run {
