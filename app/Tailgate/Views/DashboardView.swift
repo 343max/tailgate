@@ -40,6 +40,8 @@ struct DashboardView: View {
                 }
                 .disabled(model.hosts.isEmpty || !model.daemonState.isReady)
                 .help("Stop every saved host and clear desired state")
+
+                DaemonStatusView()
             }
         }
         .sheet(isPresented: onboardingBinding) {

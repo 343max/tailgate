@@ -42,6 +42,8 @@ final class AppModel {
     private(set) var daemonState: DaemonState = .starting
     private(set) var daemonVersion = "dev"
     private(set) var daemonPid = 0
+    private(set) var daemonOwner = ""
+    private(set) var daemonStartedAt: Date?
     private(set) var hosts: [HostView] = []
     private(set) var sessions: [Session] = []
     private(set) var tailnet = TailnetProfile.empty
@@ -152,6 +154,8 @@ final class AppModel {
             let health = try await supervisor.attachOrStart()
             daemonVersion = health.version
             daemonPid = health.pid
+            daemonOwner = health.owner
+            daemonStartedAt = health.startedAt
             daemonState = .ready
             autoRestartCount = 0
             await fetchStatus(notify: false)
@@ -235,6 +239,8 @@ final class AppModel {
             let health = try await supervisor.attachOrStart()
             daemonVersion = health.version
             daemonPid = health.pid
+            daemonOwner = health.owner
+            daemonStartedAt = health.startedAt
             daemonState = .ready
             banner = nil
             NotificationController.shared.post(
@@ -257,6 +263,8 @@ final class AppModel {
             let health = try await supervisor.manualRestart()
             daemonVersion = health.version
             daemonPid = health.pid
+            daemonOwner = health.owner
+            daemonStartedAt = health.startedAt
             daemonState = .ready
             autoRestartCount = 0
             lastAutoRestartAt = nil
@@ -289,6 +297,8 @@ final class AppModel {
     private func apply(status: StatusResponse, notify: Bool) {
         daemonVersion = status.version
         daemonPid = status.pid
+        daemonOwner = status.owner
+        daemonStartedAt = status.startedAt
         tailnet = status.tailnet
         keyPresent = status.keyPresent
         keyMasked = status.keyMasked ?? status.tailnet.keyMasked
