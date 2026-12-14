@@ -41,7 +41,14 @@ func Run(args []string) int {
 	}
 }
 
+// Version is the release version, injected at build time with -ldflags.
+// Local development builds keep the "dev" default.
+var Version = "dev"
+
 func version() string {
+	if Version != "" && Version != "dev" {
+		return Version
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
 		return info.Main.Version
 	}

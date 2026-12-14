@@ -3,3 +3,5 @@
 .DS_Store
 /app/build/
 /app/Tailgate.xcodeproj/
+/dist/
+/build/

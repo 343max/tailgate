@@ -13,6 +13,7 @@ import (
 // listed as a user command; there is no CLI "start the daemon" workflow.
 func runDaemon(args []string) int {
 	cfg := daemon.DefaultConfig()
+	cfg.Version = version()
 	socket := ""
 	fs := flag.NewFlagSet("tailgate daemon", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)

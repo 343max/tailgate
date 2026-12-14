@@ -3,14 +3,16 @@
 GO          ?= go
 CGO_ENABLED ?= 0
 BIN         := tailgate
+VERSION     ?= dev
 PREFIX      ?= $(HOME)/bin
 XCODEGEN    ?= xcodegen
 APP_DIR     ?= $(HOME)/Applications
 APP_BUILD   := app/build
+LDFLAGS     := -X github.com/343max/tailgate/internal/cli.Version=$(VERSION)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build test vet fmt check app install-app install-cli
+.PHONY: help build test vet fmt check app install-app install-cli release
 
 help:
 	@echo "tailgate — available targets:"
@@ -22,9 +24,10 @@ help:
 	@echo "  make vet          static analysis (go vet ./...)"
 	@echo "  make fmt          check formatting (gofmt -l .)"
 	@echo "  make check        fmt + vet + test"
+	@echo "  make release VERSION=0.1.0   build, sign, notarize, and package a release"
 
 build:
-	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -o $(BIN) ./cmd/tailgate
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/tailgate
 
 app: build
 	$(XCODEGEN) generate --spec app/project.yml
@@ -55,3 +58,6 @@ fmt:
 	fi
 
 check: fmt vet test
+
+release:
+	./scripts/release.sh "$(VERSION)"
