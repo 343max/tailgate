@@ -126,7 +126,7 @@ struct MenuContent: View {
     private func hostMenu(_ hostView: HostView) -> some View {
         Menu {
             Button("Show in Dashboard") {
-                model.selection = .host(hostView.host.name)
+                model.selection = [.host(hostView.host.name)]
                 openDashboard()
             }
             Button("Copy URL") {
@@ -168,7 +168,7 @@ struct MenuContent: View {
     private func sessionMenu(_ session: Session) -> some View {
         Menu {
             Button("Show in Dashboard") {
-                model.selection = .session(session.id)
+                model.selection = [.session(session.id)]
                 openDashboard()
             }
             Button("Copy URL") {

@@ -15,6 +15,18 @@ struct DashboardView: View {
         .frame(minWidth: 900, minHeight: 600)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button(role: .destructive) {
+                    model.requestRemoveSelectedHosts()
+                } label: {
+                    Label(
+                        model.selectedHostNames.count == 1 ? "Remove Host" : "Remove Hosts",
+                        systemImage: "trash"
+                    )
+                }
+                .disabled(model.selectedHostNames.isEmpty)
+                .keyboardShortcut(.delete, modifiers: .command)
+                .help("Remove selected hosts (⌘⌫)")
+
                 Button {
                     showAddHost = true
                 } label: {
@@ -34,6 +46,49 @@ struct DashboardView: View {
                 .environment(model)
         }
         .navigationTitle("Tailgate")
+        .alert(
+            removalAlertTitle,
+            isPresented: removalAlertBinding,
+            presenting: model.pendingRemoval
+        ) { pending in
+            Button(removalButtonTitle(for: pending), role: .destructive) {
+                model.clearPendingRemoval()
+                perform { try await model.removeHosts(pending.names) }
+            }
+            Button("Cancel", role: .cancel) {
+                model.clearPendingRemoval()
+            }
+        } message: { pending in
+            Text(removalAlertMessage(for: pending))
+        }
+    }
+
+    private var removalAlertBinding: Binding<Bool> {
+        Binding(
+            get: { model.pendingRemoval != nil },
+            set: { isPresented in
+                if !isPresented { model.clearPendingRemoval() }
+            }
+        )
+    }
+
+    private var removalAlertTitle: String {
+        guard let pending = model.pendingRemoval else { return "Remove Host?" }
+        if pending.count == 1, let name = pending.names.first {
+            return "Remove “\(name)”?"
+        }
+        return "Remove \(pending.count) Hosts?"
+    }
+
+    private func removalButtonTitle(for pending: PendingHostRemoval) -> String {
+        pending.count == 1 ? "Remove Host" : "Remove \(pending.count) Hosts"
+    }
+
+    private func removalAlertMessage(for pending: PendingHostRemoval) -> String {
+        if pending.count == 1 {
+            return "The saved host is removed from the app. Its node identity is kept, so adding it again reuses the same node."
+        }
+        return "The \(pending.count) saved hosts are removed from the app. Their node identities are kept, so adding them again reuses the same nodes."
     }
 
     private var onboardingBinding: Binding<Bool> {
@@ -55,20 +110,27 @@ struct DashboardView: View {
 
     @ViewBuilder
     private var detailContent: some View {
-        switch model.selection {
-        case .host(let name):
-            if model.host(named: name) != nil {
-                HostDetailView(name: name)
-            } else {
-                missingSelection
+        if model.selection.count > 1 {
+            MultiSelectionDetailView(
+                hosts: model.selectedHostViews,
+                sessionCount: model.selectedSessionCount
+            )
+        } else if let selection = model.selection.first {
+            switch selection {
+            case .host(let name):
+                if model.host(named: name) != nil {
+                    HostDetailView(name: name)
+                } else {
+                    missingSelection
+                }
+            case .session(let id):
+                if let session = model.session(id: id) {
+                    SessionDetailView(session: session)
+                } else {
+                    missingSelection
+                }
             }
-        case .session(let id):
-            if let session = model.session(id: id) {
-                SessionDetailView(session: session)
-            } else {
-                missingSelection
-            }
-        case nil:
+        } else {
             if model.hosts.isEmpty && model.sessions.isEmpty {
                 EmptyDashboardView(showAddHost: $showAddHost)
             } else {
@@ -177,6 +239,110 @@ struct EmptyDashboardView: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct MultiSelectionDetailView: View {
+    @Environment(AppModel.self) private var model
+    let hosts: [HostView]
+    let sessionCount: Int
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(.largeTitle.weight(.semibold))
+                        Text(subtitle)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !hosts.isEmpty {
+                        Button(role: .destructive) {
+                            model.requestRemoveHosts(hosts.map(\.host.name))
+                        } label: {
+                            Label(
+                                hosts.count == 1 ? "Remove Host…" : "Remove \(hosts.count) Hosts…",
+                                systemImage: "trash"
+                            )
+                        }
+                    }
+                }
+
+                if hosts.isEmpty {
+                    ContentUnavailableView(
+                        "Select a single session",
+                        systemImage: "terminal",
+                        description: Text("Ephemeral CLI sessions can only be inspected one at a time.")
+                    )
+                    .frame(maxWidth: .infinity)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(hosts) { hostView in
+                            Button {
+                                model.selection = [.host(hostView.host.name)]
+                            } label: {
+                                HStack(spacing: 8) {
+                                    StatusDot(phase: hostView.phase)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(hostView.host.name)
+                                            .lineLimit(1)
+                                        Text(hostView.host.upstream)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text(hostView.phase.title)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if hostView.id != hosts.last?.id {
+                                Divider()
+                            }
+                        }
+                    }
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(.separator.opacity(0.55), lineWidth: 1)
+                    }
+
+                    Text("Press ⌘⌫ to remove the selected hosts, or select one host to view its details.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 760, alignment: .leading)
+        }
+        .navigationTitle(title)
+    }
+
+    private var title: String {
+        if hosts.isEmpty {
+            return sessionCount == 1 ? "1 Session Selected" : "\(sessionCount) Sessions Selected"
+        }
+        if sessionCount == 0 {
+            return hosts.count == 1 ? "1 Host Selected" : "\(hosts.count) Hosts Selected"
+        }
+        return "\(hosts.count + sessionCount) Items Selected"
+    }
+
+    private var subtitle: String {
+        if hosts.isEmpty {
+            return "Ephemeral CLI sessions are managed by the CLI."
+        }
+        if sessionCount > 0 {
+            return "\(hosts.count) host\(hosts.count == 1 ? "" : "s") and \(sessionCount) session\(sessionCount == 1 ? "" : "s") selected."
+        }
+        return "Remove the selected hosts together, or select one host to view its details."
     }
 }
 

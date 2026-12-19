@@ -16,7 +16,6 @@ struct HostDetailView: View {
     @State private var qrCopied = false
     @State private var qrButtonFrame: CGRect = .zero
     @State private var showEdit = false
-    @State private var showRemoveConfirmation = false
     @State private var showForgetConfirmation = false
     @State private var accessDraft = AccessPolicy()
     @State private var accessCommitTask: Task<Void, Never>?
@@ -37,14 +36,6 @@ struct HostDetailView: View {
                     if newValue != accessDraft {
                         accessDraft = newValue
                     }
-                }
-                .alert("Remove “\(name)”?", isPresented: $showRemoveConfirmation) {
-                    Button("Remove Host", role: .destructive) {
-                        perform { try await model.removeHost(name) }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("The saved host is removed from the app. Its node identity is kept, so adding it again reuses the same node.")
                 }
                 .alert("Forget identity for “\(name)”?", isPresented: $showForgetConfirmation) {
                     Button("Forget Identity", role: .destructive) {
@@ -247,7 +238,7 @@ struct HostDetailView: View {
 
             Menu {
                 Button("Remove Host…", role: .destructive) {
-                    showRemoveConfirmation = true
+                    model.requestRemoveHosts([name])
                 }
                 Button("Forget Identity…", role: .destructive) {
                     showForgetConfirmation = true

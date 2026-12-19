@@ -7,6 +7,12 @@ enum SidebarSelection: Hashable, Sendable {
     case session(String)
 }
 
+struct PendingHostRemoval: Equatable, Sendable {
+    let names: [String]
+
+    var count: Int { names.count }
+}
+
 enum DaemonState: Equatable, Sendable {
     case starting
     case ready
@@ -55,7 +61,8 @@ final class AppModel {
     private(set) var warnings: [String] = []
     private(set) var lastStatusAt: Date?
 
-    var selection: SidebarSelection?
+    var selection: Set<SidebarSelection> = []
+    var pendingRemoval: PendingHostRemoval?
 
     var showOnboarding = false
     var banner: String?
@@ -110,6 +117,21 @@ final class AppModel {
 
     func session(id: String) -> Session? {
         sessions.first { $0.id == id }
+    }
+
+    /// Selected saved hosts in sidebar display order.
+    var selectedHostViews: [HostView] {
+        hosts.filter { selection.contains(.host($0.host.name)) }
+    }
+
+    var selectedHostNames: [String] {
+        selectedHostViews.map(\.host.name)
+    }
+
+    var selectedSessionCount: Int {
+        selection.reduce(into: 0) { count, item in
+            if case .session = item { count += 1 }
+        }
     }
 
     func urlPreview(for name: String) -> String {
@@ -398,20 +420,15 @@ final class AppModel {
     }
 
     private func reconcileSelection() {
-        switch selection {
-        case .host(let name):
-            if !hosts.contains(where: { $0.host.name == name }) {
-                selection = hosts.first.map { .host($0.host.name) }
-                    ?? sessions.first.map { .session($0.id) }
+        let valid = Set(hosts.map { SidebarSelection.host($0.host.name) })
+            .union(sessions.map { SidebarSelection.session($0.id) })
+        selection.formIntersection(valid)
+        if selection.isEmpty {
+            if let firstHost = hosts.first {
+                selection = [.host(firstHost.host.name)]
+            } else if let firstSession = sessions.first {
+                selection = [.session(firstSession.id)]
             }
-        case .session(let id):
-            if !sessions.contains(where: { $0.id == id }) {
-                selection = hosts.first.map { .host($0.host.name) }
-                    ?? sessions.first.map { .session($0.id) }
-            }
-        case nil:
-            selection = hosts.first.map { .host($0.host.name) }
-                ?? sessions.first.map { .session($0.id) }
         }
     }
 
@@ -445,7 +462,7 @@ final class AppModel {
         )
         let status = try await client.addHost(request)
         apply(status: status, notify: true)
-        selection = .host(cleanedName)
+        selection = [.host(cleanedName)]
         notice = "Added \(cleanedName)."
         if wasEmpty || !didRequestNotificationAuth {
             didRequestNotificationAuth = true
@@ -496,7 +513,7 @@ final class AppModel {
         if wasDesiredRunning {
             _ = try await client.startHost(name: cleanedName, wait: false)
         }
-        selection = .host(cleanedName)
+        selection = [.host(cleanedName)]
         await refreshNow()
         notice = "Renamed \(originalName) to \(cleanedName)."
     }
@@ -528,10 +545,57 @@ final class AppModel {
         await refreshNow()
     }
 
+    func requestRemoveHosts(_ names: [String]) {
+        var seen = Set<String>()
+        let existing = names.filter { host(named: $0) != nil && seen.insert($0).inserted }
+        guard !existing.isEmpty else { return }
+        pendingRemoval = PendingHostRemoval(names: existing)
+    }
+
+    func requestRemoveSelectedHosts() {
+        requestRemoveHosts(selectedHostNames)
+    }
+
+    func clearPendingRemoval() {
+        pendingRemoval = nil
+    }
+
     func removeHost(_ name: String) async throws {
-        let status = try await client.removeHost(name: name, forget: false)
-        apply(status: status, notify: true)
-        notice = "Removed \(name). Its node identity was kept."
+        try await removeHosts([name])
+    }
+
+    func removeHosts(_ names: [String]) async throws {
+        var seen = Set<String>()
+        let names = names.filter { host(named: $0) != nil && seen.insert($0).inserted }
+        guard !names.isEmpty else { return }
+
+        var latestStatus: StatusResponse?
+        var removed: [String] = []
+        var firstError: Error?
+        for name in names {
+            do {
+                latestStatus = try await client.removeHost(name: name, forget: false)
+                removed.append(name)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+
+        if let latestStatus {
+            apply(status: latestStatus, notify: true)
+        } else {
+            await refreshNow()
+        }
+
+        if !removed.isEmpty {
+            if removed.count == 1 {
+                notice = "Removed \(removed[0]). Its node identity was kept."
+            } else {
+                notice = "Removed \(removed.count) hosts. Their node identities were kept."
+            }
+        }
+
+        if let firstError { throw firstError }
     }
 
     func forgetIdentity(_ name: String) async throws {
@@ -615,9 +679,9 @@ final class AppModel {
         switch route {
         case .host(let name):
             if let h = host(named: name) {
-                selection = .host(h.host.name)
+                selection = [.host(h.host.name)]
             } else if let s = sessions.first(where: { $0.name == name }) {
-                selection = .session(s.id)
+                selection = [.session(s.id)]
             }
             NotificationCenter.default.post(name: .tailgateOpenDashboard, object: nil)
         case .dashboard:
